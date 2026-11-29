@@ -75,6 +75,8 @@ vi.mock('@/hooks/useFaucetConfig', () => ({ default: () => ({ data: { amount: 10
 // The prompts switch stays open here; its own tests close it.
 vi.mock('@/hooks/usePromptsSwitch', () => ({ default: () => ({ status: 'open' }) }));
 vi.mock('@/hooks/useFeeTokenCheck', () => ({ default: vi.fn() }));
+// The oracle key check has no answer here, so it stops nothing; its own tests drive it.
+vi.mock('@/hooks/useOracleKeyCheck', () => ({ default: () => 'unknown' }));
 vi.mock('@/lib/faucetService', () => ({
 	default: vi.fn(),
 	awaitFaucetReceipt: vi.fn(),
@@ -194,7 +196,7 @@ function receiptWith(eventName: string) {
 		plain,
 		plain.map(input => SAMPLE_VALUES[input.type]),
 	);
-	return { logs: [{ address: AGENT_ADDRESS, topics, data }] };
+	return { status: 'success', logs: [{ address: AGENT_ADDRESS, topics, data }] };
 }
 
 /**
@@ -256,7 +258,7 @@ beforeEach(() => {
 	vi.mocked(sendAndConfirmTransaction).mockImplementation(
 		() =>
 			new Promise(resolve => {
-				confirm = (receipt = { logs: [] }) => resolve(receipt as never);
+				confirm = (receipt = { status: 'success', logs: [] }) => resolve(receipt as never);
 			}) as never,
 	);
 });

@@ -4,10 +4,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { toast } from 'sonner';
 import { prepareContractCall, sendAndConfirmTransaction } from 'thirdweb';
+import { type AbiEvent, encodeEventTopics, getAbiItem } from 'viem';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import useFeeTokenCheck from '@/hooks/useFeeTokenCheck';
 import usePromptsSwitch from '@/hooks/usePromptsSwitch';
+import EVMAIAgentEscrowABI from '@/lib/abi/EVMAIAgentEscrow.json';
 import { encryptData } from '@/lib/crypto';
 import eciesEncrypt from '@/lib/ecies';
 import { type EscrowFeeKind, FeeNotReadError, readEscrowFee } from '@/lib/escrowFee';
@@ -53,6 +55,8 @@ vi.mock('@/config/contracts', async () => {
 });
 vi.mock('@/hooks/useFaucetConfig', () => ({ default: () => ({ data: { amount: 100 } }) }));
 vi.mock('@/hooks/useFeeTokenCheck', () => ({ default: vi.fn() }));
+// The oracle key check has no answer here, so it stops nothing; its own tests drive it.
+vi.mock('@/hooks/useOracleKeyCheck', () => ({ default: () => 'unknown' }));
 vi.mock('@/hooks/usePromptsSwitch', () => ({ default: vi.fn() }));
 vi.mock('@/lib/faucetService', () => ({
 	default: vi.fn(),
@@ -71,6 +75,16 @@ vi.mock('@/lib/escrowFee', async importOriginal => ({
 
 const sessionKey = {} as CryptoKey;
 const ESCROW = '0x00000000000000000000000000000000000000e5';
+
+/** The escrow's `PromptCancelled(user, answerMessageId)` log, which a cancel's receipt must carry. */
+function promptCancelledLog(answerMessageId: bigint) {
+	const topics = encodeEventTopics({
+		abi: [getAbiItem({ abi: EVMAIAgentEscrowABI.abi, name: 'PromptCancelled' }) as AbiEvent],
+		eventName: 'PromptCancelled',
+		args: { user: '0x00000000000000000000000000000000000000aa', answerMessageId },
+	} as never);
+	return { address: ESCROW, topics, data: '0x' };
+}
 
 // A different fee per kind, so a call that passed the wrong kind's fee is told apart.
 const FEES: Record<EscrowFeeKind, bigint> = {
@@ -186,7 +200,7 @@ beforeEach(() => {
 	vi.stubEnv('VITE_ORACLE_PUBLIC_KEY', '0x04abcd');
 	vi.spyOn(window.crypto.subtle, 'exportKey').mockResolvedValue(new ArrayBuffer(32));
 	vi.spyOn(console, 'error').mockImplementation(() => undefined);
-	vi.mocked(sendAndConfirmTransaction).mockResolvedValue({ logs: [] } as never);
+	vi.mocked(sendAndConfirmTransaction).mockResolvedValue({ status: 'success', logs: [] } as never);
 });
 
 afterEach(() => {
@@ -278,6 +292,11 @@ describe('a fee that could not be read', () => {
 describe('a cancel that went through', () => {
 	// The escrow keeps the fee out of the payment it held and sends back the rest.
 	it('says the payment came back less the cancellation fee', async () => {
+		vi.mocked(sendAndConfirmTransaction).mockResolvedValue({
+			status: 'success',
+			logs: [promptCancelledLog(3n)],
+		} as never);
+
 		await attempt(CALLS.find(call => call.kind === 'cancellation')!.run);
 
 		expect(toast.success).toHaveBeenCalledWith('Prompt Cancelled', {

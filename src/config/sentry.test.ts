@@ -6,7 +6,7 @@ import * as Sentry from '@sentry/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { initSentry, scrubBreadcrumb } from './sentry';
-import { scrubErrorEvent, scrubTransactionEvent } from './sentryEvent';
+import { scrubErrorEvent, scrubSpanJson, scrubTransactionEvent } from './sentryEvent';
 
 vi.mock('@sentry/react', () => ({
 	init: vi.fn(),
@@ -39,6 +39,25 @@ describe('scrubBreadcrumb', () => {
 
 		expect(leaks(scrubbed)).toEqual([]);
 		expect(scrubbed?.data).toEqual({ method: 'POST', url: '<url>', status_code: 429 });
+	});
+
+	// The first in-app navigation after a Telegram launch leaves from the launch URL, and a
+	// path relative to the page is not a URL the secret scrub can tell from text.
+	it('removes Telegram launch data from a navigation, relative paths included', () => {
+		const launch =
+			'#tgWebAppData=user%3D%257B%2522id%2522%253A123456789%257D%26hash%3Dabc&tgWebAppVersion=7.0';
+		const scrubbed = scrubBreadcrumb({
+			category: 'navigation',
+			data: { from: `/?tgWebAppStartParam=ref42${launch}`, to: '/chat' },
+		});
+
+		expect(scrubbed?.data).toEqual({ from: '/', to: '/chat' });
+	});
+
+	it('removes Telegram launch data from a message that is a URL', () => {
+		const scrubbed = scrubBreadcrumb({ category: 'console', message: '/chat#tgWebAppData=x' });
+
+		expect(scrubbed?.message).toBe('/chat');
 	});
 
 	it('removes the URL, the wallet and the call data from a console line, on every line', () => {
@@ -113,6 +132,41 @@ describe('initSentry', () => {
 				beforeSendTransaction: scrubTransactionEvent,
 			}),
 		);
+	});
+
+	it('scrubs every span before it is sent, also one sent outside a transaction', () => {
+		vi.stubEnv('VITE_SENTRY_DSN', 'https://public@sentry.example/1');
+
+		initSentry();
+
+		expect(Sentry.init).toHaveBeenCalledWith(
+			expect.objectContaining({ beforeSendSpan: scrubSpanJson }),
+		);
+	});
+
+	// Interaction spans are on by default and sent on their own, in a span envelope, which the
+	// installed SDK builds through beforeSendSpan (and never through beforeSendTransaction).
+	it('relies on the installed SDK running beforeSendSpan on spans sent on their own', () => {
+		const fromBrowser = createRequire(require.resolve('@sentry/browser'));
+		const core = fromBrowser('@sentry/core') as {
+			SentrySpan: new (_context: object) => object;
+			createSpanEnvelope: (_spans: object[], _client: object) => [object, Array<[object, unknown]>];
+		};
+		const url = 'https://rpc.example/v2/KEY123abc';
+		const span = new core.SentrySpan({
+			name: `body > a[title="${url}"]`,
+			isStandalone: true,
+			startTimestamp: 1,
+			endTimestamp: 2,
+		});
+		const sent = (options: object) =>
+			JSON.stringify(
+				core.createSpanEnvelope([span], { getOptions: () => options, getDsn: () => undefined })[1],
+			);
+
+		expect(sent({})).toContain(url);
+		expect(sent({ beforeSendSpan: scrubSpanJson })).not.toContain('rpc.example');
+		expect(sent({ beforeSendSpan: scrubSpanJson })).not.toContain('KEY123abc');
 	});
 
 	describe('the live reasoning timing marks', () => {
