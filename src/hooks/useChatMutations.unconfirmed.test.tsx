@@ -32,7 +32,11 @@ vi.mock('thirdweb', () => ({
 vi.mock('thirdweb/react', () => {
 	const account = { address: '0x00000000000000000000000000000000000000aa' };
 	const wallet = { getChain: () => ({ id: 31337 }), getAccount: () => account };
-	return { useActiveAccount: () => account, useActiveWallet: () => wallet };
+	return {
+		useActiveAccount: () => account,
+		useActiveWallet: () => wallet,
+		useActiveWalletChain: () => ({ id: 31337 }),
+	};
 });
 vi.mock('thirdweb/rpc', () => ({ eth_getTransactionReceipt: vi.fn(), getRpcClient: vi.fn() }));
 vi.mock('viem', async importOriginal => {
@@ -62,6 +66,11 @@ vi.mock('@/features/auth/SessionProvider', async importOriginal => ({
 vi.mock('@/hooks/useFaucetConfig', () => ({ default: () => ({ data: { amount: 100 } }) }));
 vi.mock('@/hooks/useFeeTokenCheck', () => ({ default: vi.fn() }));
 vi.mock('@/hooks/usePromptsSwitch', () => ({ default: vi.fn() }));
+vi.mock('@/hooks/useOracleKeyCheck', () => ({ default: () => 'unknown' }));
+vi.mock('@/lib/escrowFee', async importOriginal => ({
+	...(await importOriginal<typeof import('@/lib/escrowFee')>()),
+	readEscrowFee: vi.fn(async () => 1n),
+}));
 vi.mock('@/lib/faucetService', () => ({
 	default: vi.fn(),
 	awaitFaucetReceipt: vi.fn(),

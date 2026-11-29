@@ -13,6 +13,7 @@ import usePromptsSwitch from '@/hooks/usePromptsSwitch';
 import EVMAIAgentABI from '@/lib/abi/EVMAIAgent.json';
 import EVMAIAgentEscrowABI from '@/lib/abi/EVMAIAgentEscrow.json';
 import { encryptData } from '@/lib/crypto';
+import { readEscrowFee } from '@/lib/escrowFee';
 import { blocksAction } from '@/lib/feeTokenCheck';
 
 import useChatMutations from './useChatMutations';
@@ -69,6 +70,11 @@ vi.mock('@/lib/faucetService', () => ({
 }));
 vi.mock('@/lib/crypto', () => ({ encryptData: vi.fn(async () => 'iv.cipher') }));
 vi.mock('@/lib/ecies', () => ({ default: vi.fn(async () => new Uint8Array([1, 2, 3, 4])) }));
+// Every paying call and a cancel read the escrow's fee first; the max fee tests drive that read.
+vi.mock('@/lib/escrowFee', async importOriginal => ({
+	...(await importOriginal<typeof import('@/lib/escrowFee')>()),
+	readEscrowFee: vi.fn(),
+}));
 
 const ESCROW = '0x00000000000000000000000000000000000000e5';
 const sessionKey = {} as CryptoKey;
@@ -154,6 +160,7 @@ beforeEach(() => {
 		blocks: action => blocksAction('ok', action),
 	});
 	vi.mocked(usePromptsSwitch).mockReturnValue({ status: 'open' });
+	vi.mocked(readEscrowFee).mockResolvedValue(1n);
 	vi.stubEnv('VITE_ORACLE_PUBLIC_KEY', '0x04abcd');
 	vi.spyOn(window.crypto.subtle, 'exportKey').mockResolvedValue(new ArrayBuffer(32));
 	vi.spyOn(console, 'error').mockImplementation(() => undefined);
