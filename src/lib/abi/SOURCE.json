@@ -14,9 +14,9 @@
     "stops an ABI arriving by any route other than this script."
   ],
   "sources": {
-    "AbleToken.json":        { "repo": "TradableApp/able-contracts",     "commit": "53f368fd67d2c75002c5659397216d2b9086e572", "abiSha256": "0e946fec2d5af22bde9c62529017e2693e8eec2fbe821de0a6dec9833ca1f063" },
-    "EVMAIAgent.json":       { "repo": "TradableApp/tokenized-ai-agent", "commit": "329dbed3506781ed27a2076d3cc5e143bf01d0a9", "abiSha256": "9fdf7e21feb607320a800c19fa4a7c132251727989363dd6143a4492a6396ceb" },
-    "EVMAIAgentEscrow.json": { "repo": "TradableApp/tokenized-ai-agent", "commit": "329dbed3506781ed27a2076d3cc5e143bf01d0a9", "abiSha256": "c960061918e67b0c63990b7dd78ae53761be8505db398854a31ec2a3718662ab" },
-    "SenseToken.json":       { "repo": "TradableApp/sense-contracts",    "commit": "483f88d39d19012ac3c127da1d14e287dab33e77", "abiSha256": "a68bf7f755eab65b98e69db9e7fbd40e9e19b069646b215e958ecc6b9506d20c" }
+    "AbleToken.json":        { "repo": "TradableApp/able-contracts",     "commit": "c4144d0ed9cd758aa33168d7ad605c4d68f2f9a5", "abiSha256": "0e946fec2d5af22bde9c62529017e2693e8eec2fbe821de0a6dec9833ca1f063" },
+    "EVMAIAgent.json":       { "repo": "TradableApp/tokenized-ai-agent", "commit": "34fdf60599ea6200c9f73da8cb8d520cb938683f", "abiSha256": "9fdf7e21feb607320a800c19fa4a7c132251727989363dd6143a4492a6396ceb" },
+    "EVMAIAgentEscrow.json": { "repo": "TradableApp/tokenized-ai-agent", "commit": "34fdf60599ea6200c9f73da8cb8d520cb938683f", "abiSha256": "c960061918e67b0c63990b7dd78ae53761be8505db398854a31ec2a3718662ab" },
+    "SenseToken.json":       { "repo": "TradableApp/sense-contracts",    "commit": "b27e4629491ae7c9130b4ca5fad8efbf35605705", "abiSha256": "a68bf7f755eab65b98e69db9e7fbd40e9e19b069646b215e958ecc6b9506d20c" }
   }
 }
