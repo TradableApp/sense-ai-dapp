@@ -12,6 +12,7 @@ import useFeeTokenCheck from '@/hooks/useFeeTokenCheck';
 import usePromptsSwitch from '@/hooks/usePromptsSwitch';
 import EVMAIAgentABI from '@/lib/abi/EVMAIAgent.json';
 import EVMAIAgentEscrowABI from '@/lib/abi/EVMAIAgentEscrow.json';
+import { encryptData } from '@/lib/crypto';
 import { blocksAction } from '@/lib/feeTokenCheck';
 
 import useChatMutations from './useChatMutations';
@@ -222,6 +223,22 @@ describe('a refund that succeeded on chain', () => {
 		expect(toast.success).toHaveBeenCalledWith('Refund Processed', expect.anything());
 	});
 
+	// The list of stuck requests is what offers the Refund button. Left as it was, it would
+	// offer the refunded request again, and a second press would spend the network fee on a
+	// transaction that refunds nothing.
+	it('reads the stuck requests again, so the refunded one is no longer offered', async () => {
+		vi.mocked(sendAndConfirmTransaction).mockResolvedValue({
+			status: 'success',
+			logs: [paymentRefundedLog(3n)],
+		} as never);
+
+		const { invalidate } = await settle(m =>
+			m.processRefundMutation.mutateAsync({ answerMessageId: '3' }),
+		);
+
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: ['stuckRequests'] });
+	});
+
 	it.each([
 		['no refund log at all', []],
 		['a refund of another request', [paymentRefundedLog(4n)]],
@@ -309,6 +326,25 @@ describe('a paid send that was mined and reverted', () => {
 		expect(outcome).toBeInstanceOf(Error);
 		expect(errorTitles()).toEqual(['Not Sent']);
 		wasRefreshed(invalidate);
+	});
+});
+
+// The oracle refuses a branch whose title is over the rename limit, after the fee is paid, and
+// a branch of a branch is titled "Branch of" its origin's title, which can be at that limit.
+describe('what a branch sends', () => {
+	it('is its title cut to the rename limit', async () => {
+		const title = `Branch of ${'a'.repeat(100)}`;
+
+		await settle(m =>
+			m.branchConversationMutation.mutateAsync({
+				originalConversationId: '1',
+				branchPointMessageId: '3',
+				originalTitle: title,
+				sessionKey,
+			}),
+		);
+
+		expect(encryptData).toHaveBeenCalledWith(sessionKey, { originalTitle: title.slice(0, 100) });
 	});
 });
 
