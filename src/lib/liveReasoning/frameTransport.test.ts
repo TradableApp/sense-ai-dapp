@@ -1021,3 +1021,61 @@ describe('a stream the server keeps answering as unavailable', () => {
 		expect(h.stops).toEqual(['idle']);
 	});
 });
+
+describe('what counts toward a stream the server cannot serve', () => {
+	// A network failure brings no response: it says nothing about whether the server holds the run.
+	it('counts 503s on either side of a network failure as in a row', async () => {
+		const h = start(
+			[refusal(503, '1'), new TypeError('network error'), refusal(503, '1'), refusal(503, '1')],
+			{ repeat: () => refusal(404, '60') },
+		);
+
+		for (let n = 0; n < 10 && h.fetchImpl.mock.calls.length < 4; n += 1) {
+			// eslint-disable-next-line no-await-in-loop
+			await vi.advanceTimersByTimeAsync(1_000);
+		}
+
+		expect(h.fetchImpl).toHaveBeenCalledTimes(4);
+		expect(h.handle.isUnavailable()).toBe(true);
+		h.handle.stop();
+	});
+
+	// A reconnect leaves the connection it replaced behind: what that one is answered says
+	// nothing about the stream now.
+	it('does not count a 503 that answers a connection already replaced', async () => {
+		let answerStale: (_r: StreamResponse) => void = () => undefined;
+		const answers: Array<() => Promise<StreamResponse>> = [
+			async () => refusal(503, '1'),
+			async () => refusal(503, '1'),
+			() =>
+				new Promise<StreamResponse>(resolve => {
+					answerStale = resolve;
+				}),
+		];
+		// Each request after those stays unanswered, so nothing else moves the count.
+		const fetchImpl = vi.fn(
+			(_url: string, _init: StreamRequestInit) =>
+				answers.shift()?.() ?? new Promise<StreamResponse>(() => {}),
+		);
+		const handle = startFrameStream({
+			url: URL_42,
+			proof: PROOF,
+			onEvent: () => undefined,
+			getCursor: () => null,
+			onStop: () => undefined,
+			fetchImpl: fetchImpl as unknown as StreamFetch,
+			random: () => 0,
+		});
+		await vi.advanceTimersByTimeAsync(2_000);
+		expect(fetchImpl).toHaveBeenCalledTimes(3);
+
+		handle.reconnect(false);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(fetchImpl).toHaveBeenCalledTimes(4);
+		answerStale(refusal(503, '1'));
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(handle.isUnavailable()).toBe(false);
+		handle.stop();
+	});
+});
