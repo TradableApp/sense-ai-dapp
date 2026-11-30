@@ -23,11 +23,18 @@ interface StartedStream {
 	stop: ReturnType<typeof vi.fn>;
 	reconnect: ReturnType<typeof vi.fn>;
 	wake: ReturnType<typeof vi.fn>;
+	isUnavailable: ReturnType<typeof vi.fn>;
 }
 const streams = vi.hoisted(() => ({ started: [] as StartedStream[] }));
 vi.mock('@/lib/liveReasoning/frameTransport', () => ({
 	startFrameStream: (options: FrameStreamOptions) => {
-		const stream = { options, stop: vi.fn(), reconnect: vi.fn(), wake: vi.fn() };
+		const stream = {
+			options,
+			stop: vi.fn(),
+			reconnect: vi.fn(),
+			wake: vi.fn(),
+			isUnavailable: vi.fn(() => false),
+		};
 		streams.started.push(stream);
 		return stream;
 	},
@@ -397,5 +404,81 @@ describe('useLiveReasoning', () => {
 		});
 		expect(stream.wake).toHaveBeenCalledTimes(1);
 		visibility.mockRestore();
+	});
+
+	describe('a live view that stops without its answer', () => {
+		it.each(['stalled', 'idle', 'unavailable'] as const)(
+			'reports a stream that stopped as %s once, by kind, and leaves what was shown',
+			async kind => {
+				const { result } = mount([user('41'), placeholder('42')]);
+				await waitFor(() => expect(streams.started).toHaveLength(1));
+				const stream = streamFor('42');
+				await push(stream, frame(0, RESET));
+				await push(stream, frame(1, STEP));
+				await waitFor(() => expect(result.current.viewFor('42')?.steps).toHaveLength(1));
+
+				act(() => stream.options.onStop(kind));
+
+				expect(Sentry.captureException).toHaveBeenCalledTimes(1);
+				const [error, context] = vi.mocked(Sentry.captureException).mock.calls[0];
+				expect(context).toEqual({
+					tags: { check: 'live-reasoning', stall: kind },
+					fingerprint: ['live-reasoning', 'stall', kind],
+				});
+				expect(JSON.stringify([String(error), context])).not.toMatch(/42|stream\.example/);
+				expect(result.current.viewFor('42')?.steps).toHaveLength(1);
+			},
+		);
+
+		it('reports nothing for a stream that stopped after the tab was hidden and shown again', async () => {
+			const visibility = vi.spyOn(document, 'visibilityState', 'get');
+			mount([user('41'), placeholder('42')]);
+			await waitFor(() => expect(streams.started).toHaveLength(1));
+			const stream = streamFor('42');
+			visibility.mockReturnValue('hidden');
+			act(() => {
+				document.dispatchEvent(new Event('visibilitychange'));
+			});
+			visibility.mockReturnValue('visible');
+			act(() => {
+				document.dispatchEvent(new Event('visibilitychange'));
+			});
+
+			act(() => stream.options.onStop('stalled'));
+
+			expect(Sentry.captureException).not.toHaveBeenCalled();
+			visibility.mockRestore();
+		});
+
+		it('reports a stream answered 503 when the stored answer lands, once', async () => {
+			const { rerender } = mount([user('41'), placeholder('42')]);
+			await waitFor(() => expect(streams.started).toHaveLength(1));
+			const stream = streamFor('42');
+			stream.isUnavailable.mockReturnValue(true);
+
+			rerender({
+				messages: [user('41'), placeholder('42', { content: 'Prices fell.', reasoning: [] })],
+				sessionKey,
+				ownerAddress: OWNER,
+			});
+
+			expect(stream.stop).toHaveBeenCalled();
+			expect(Sentry.captureException).toHaveBeenCalledTimes(1);
+			expect(vi.mocked(Sentry.captureException).mock.calls[0][1]).toMatchObject({
+				tags: { check: 'live-reasoning', stall: 'unavailable' },
+			});
+		});
+
+		it('reports nothing when an answer stops being awaited without landing', async () => {
+			const { rerender } = mount([user('41'), placeholder('42')]);
+			await waitFor(() => expect(streams.started).toHaveLength(1));
+			const stream = streamFor('42');
+			stream.isUnavailable.mockReturnValue(true);
+
+			rerender({ messages: [user('41')], sessionKey, ownerAddress: OWNER });
+
+			expect(stream.stop).toHaveBeenCalled();
+			expect(Sentry.captureException).not.toHaveBeenCalled();
+		});
 	});
 });
