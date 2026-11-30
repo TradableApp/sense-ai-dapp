@@ -8,10 +8,10 @@ import { sendAndConfirmTransaction } from 'thirdweb';
 import { type AbiEvent, decodeEventLog, getAbiItem, toEventSelector } from 'viem';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import agentAbi from '@/lib/abi/EVMAIAgent.json';
 import useOneMetadataSend from '@/features/history/useOneMetadataSend';
 import useFeeTokenCheck from '@/hooks/useFeeTokenCheck';
 import usePromptsSwitch from '@/hooks/usePromptsSwitch';
+import agentAbi from '@/lib/abi/EVMAIAgent.json';
 import { blocksAction } from '@/lib/feeTokenCheck';
 import { forgetPaidSendReceiptReports } from '@/lib/paidSendReceiptReport';
 

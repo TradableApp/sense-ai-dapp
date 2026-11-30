@@ -29,7 +29,7 @@ import {
 	receiptRefunded,
 } from '@/lib/nothingRefunded';
 import { NotRecordedError, notRecordedMessage } from '@/lib/notRecorded';
-import { requestNotFound } from '@/lib/paidSendReceiptReport';
+import { type PaidSendKind, requestNotFound } from '@/lib/paidSendReceiptReport';
 import { PaymentSwitchedOffError } from '@/lib/paymentGate';
 import {
 	BRANCH_ACTION,
@@ -62,8 +62,8 @@ type SendOptions = Parameters<typeof sendAndConfirmTransaction>[0];
  * for `action`, so nothing after it runs as if it had happened. A receipt that has not come
  * within thirdweb's wait throws `TransactionNotConfirmedError`: the transaction was sent and
  * may still be mined. The only sender here (the receipt-status guard). A paid send whose
- * successful receipt holds no request event throws the same error, with `request-not-found`
- * (`requestNotFound`), where its ids are read.
+ * successful receipt holds no request event it can read throws the same error, with
+ * `request-not-found` (`requestNotFound`), where its ids are read (`requestIdsFrom`).
  *
  * thirdweb's wait is 100 blocks, and `sendAndConfirmTransaction` takes no other: neither
  * thirdweb's chain definitions nor this repo give a chain's block time to set one from.
@@ -78,6 +78,42 @@ async function sendConfirmed(
 	);
 	throwIfReverted(receipt, action);
 	return receipt;
+}
+
+/**
+ * The ids a paid send's request event carries, as decimal strings, read from its successful
+ * receipt: the first log from the agent with that event's topic. An event that is missing,
+ * does not decode, or lacks one of `fields` throws `requestNotFound(action, kind)`: the
+ * transaction succeeded and its fee may have been paid, so it is never told as a failure to
+ * send again.
+ */
+function requestIdsFrom<F extends string>(
+	receipt: Awaited<ReturnType<typeof sendAndConfirmTransaction>>,
+	agent: { address: string; abi: typeof EVMAIAgentABI.abi },
+	request: { eventName: string; fields: readonly F[]; action: string; kind: PaidSendKind },
+): Record<F, string> {
+	const { eventName, fields, action, kind } = request;
+	const topic = toEventSelector(getAbiItem({ abi: agent.abi, name: eventName }) as AbiEvent);
+	const logs = receipt.logs as unknown as EvmLog[];
+	const log = logs.find(
+		l => l.address.toLowerCase() === agent.address.toLowerCase() && l.topics[0] === topic,
+	);
+	if (!log) throw requestNotFound(action, kind);
+	try {
+		const { args } = decodeEventLog({
+			abi: agent.abi,
+			topics: log.topics,
+			data: log.data,
+		}) as unknown as { args?: Record<string, unknown> };
+		const ids = fields.map(field => {
+			const value = args?.[field];
+			if (typeof value !== 'bigint') throw new Error('missing id');
+			return [field, value.toString()] as const;
+		});
+		return Object.fromEntries(ids) as Record<F, string>;
+	} catch {
+		throw requestNotFound(action, kind);
+	}
 }
 
 export async function createEncryptedPayloads(
@@ -587,31 +623,13 @@ export default function useChatMutations() {
 				params: [conversationId || 0, encryptedPayload, roflEncryptedKey, maxFee],
 			} as unknown as Parameters<typeof prepareContractCall>[0]);
 			const transactionReceipt = await sendConfirmed(tx, activeAccount, SEND_MESSAGE_ACTION);
-			const promptSubmittedTopic = toEventSelector(
-				getAbiItem({ abi: contractConfig.agent.abi, name: 'PromptSubmitted' }) as AbiEvent,
-			);
-			const logs = transactionReceipt.logs as unknown as EvmLog[];
-			const log = logs.find(
-				l =>
-					l.address.toLowerCase() === contractConfig.agent.address.toLowerCase() &&
-					l.topics[0] === promptSubmittedTopic,
-			);
-
 			// Mined, and the fee may be paid: told as sent, never as a failure to send again.
-			if (!log) throw requestNotFound(SEND_MESSAGE_ACTION, 'prompt');
-			const { args } = decodeEventLog({
-				abi: contractConfig.agent.abi,
-				topics: log.topics,
-				data: log.data,
-			}) as unknown as {
-				args: { conversationId: bigint; promptMessageId: bigint; answerMessageId: bigint };
-			};
-
-			return {
-				conversationId: args.conversationId.toString(),
-				promptMessageId: args.promptMessageId.toString(),
-				answerMessageId: args.answerMessageId.toString(),
-			};
+			return requestIdsFrom(transactionReceipt, contractConfig.agent, {
+				eventName: 'PromptSubmitted',
+				fields: ['conversationId', 'promptMessageId', 'answerMessageId'],
+				action: SEND_MESSAGE_ACTION,
+				kind: 'prompt',
+			});
 		},
 		onSuccess: () => {
 			// Immediate RPC update
@@ -681,24 +699,13 @@ export default function useChatMutations() {
 				],
 			} as unknown as Parameters<typeof prepareContractCall>[0]);
 			const transactionReceipt = await sendConfirmed(tx, activeAccount, REGENERATE_ACTION);
-			const eventTopic = toEventSelector(
-				getAbiItem({ abi: contractConfig.agent.abi, name: 'RegenerationRequested' }) as AbiEvent,
-			);
-			const logs = transactionReceipt.logs as unknown as EvmLog[];
-			const log = logs.find(
-				l =>
-					l.address.toLowerCase() === contractConfig.agent.address.toLowerCase() &&
-					l.topics[0] === eventTopic,
-			);
-			if (!log) throw requestNotFound(REGENERATE_ACTION, 'regenerate');
-			const { args } = decodeEventLog({
-				abi: contractConfig.agent.abi,
-				topics: log.topics,
-				data: log.data,
-			}) as unknown as {
-				args: { answerMessageId: bigint };
-			};
-			return { newAnswerMessageId: args.answerMessageId.toString() };
+			const { answerMessageId } = requestIdsFrom(transactionReceipt, contractConfig.agent, {
+				eventName: 'RegenerationRequested',
+				fields: ['answerMessageId'],
+				action: REGENERATE_ACTION,
+				kind: 'regenerate',
+			});
+			return { newAnswerMessageId: answerMessageId };
 		},
 		onSuccess: () => {
 			// Immediate RPC update
@@ -760,24 +767,13 @@ export default function useChatMutations() {
 				],
 			} as unknown as Parameters<typeof prepareContractCall>[0]);
 			const transactionReceipt = await sendConfirmed(tx, activeAccount, BRANCH_ACTION);
-			const eventTopic = toEventSelector(
-				getAbiItem({ abi: contractConfig.agent.abi, name: 'BranchRequested' }) as AbiEvent,
-			);
-			const logs = transactionReceipt.logs as unknown as EvmLog[];
-			const log = logs.find(
-				l =>
-					l.address.toLowerCase() === contractConfig.agent.address.toLowerCase() &&
-					l.topics[0] === eventTopic,
-			);
-			if (!log) throw requestNotFound(BRANCH_ACTION, 'branch');
-			const { args } = decodeEventLog({
-				abi: contractConfig.agent.abi,
-				topics: log.topics,
-				data: log.data,
-			}) as unknown as {
-				args: { newConversationId: bigint };
-			};
-			return { newConversationId: args.newConversationId.toString() };
+			const { newConversationId } = requestIdsFrom(transactionReceipt, contractConfig.agent, {
+				eventName: 'BranchRequested',
+				fields: ['newConversationId'],
+				action: BRANCH_ACTION,
+				kind: 'branch',
+			});
+			return { newConversationId };
 		},
 		onSuccess: () => {
 			// Immediate RPC update

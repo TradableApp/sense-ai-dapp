@@ -88,6 +88,14 @@ const NOT_CONFIRMED_WORDS: Record<string, { title: string; description: string }
 const REQUEST_NOT_FOUND_TITLE = 'Sent, Request Not Found';
 
 /**
+ * A prompt's or regeneration's fee is held by the escrow until the answer comes, so it can be
+ * refunded when nothing comes (the Dashboard lists a pending request and offers its refund once
+ * it is an hour old). A branch's fee is paid, not held, and has no such words.
+ */
+const HELD_FEE_REFUND =
+	'If it never appears, its fee is held by the escrow and you can claim a refund on the Dashboard an hour after it was sent.';
+
+/**
  * A mined send whose receipt names no request. Only the paid sends read ids from a receipt, so
  * only they have words of their own here.
  */
@@ -95,12 +103,12 @@ const REQUEST_NOT_FOUND_WORDS: Record<string, { title: string; description: stri
 	[SEND_MESSAGE_ACTION]: {
 		title: REQUEST_NOT_FOUND_TITLE,
 		description:
-			'The prompt was sent and its transaction was confirmed, but the prompt was not found in it. It may still appear in your history once it syncs. Sending it again would pay again.',
+			`The prompt was sent and its transaction was confirmed, but the prompt was not found in it. It may still appear in your history once it syncs. Sending it again would pay again. ${HELD_FEE_REFUND}`,
 	},
 	[REGENERATE_ACTION]: {
 		title: REQUEST_NOT_FOUND_TITLE,
 		description:
-			'The request for a new answer was sent and its transaction was confirmed, but the request was not found in it. The answer may still appear in your history. Sending it again would pay again.',
+			`The request for a new answer was sent and its transaction was confirmed, but the request was not found in it. The answer may still appear in your history. Sending it again would pay again. ${HELD_FEE_REFUND}`,
 	},
 	[BRANCH_ACTION]: {
 		title: REQUEST_NOT_FOUND_TITLE,
