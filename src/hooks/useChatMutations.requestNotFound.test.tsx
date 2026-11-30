@@ -5,9 +5,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { toast } from 'sonner';
 import { sendAndConfirmTransaction } from 'thirdweb';
-import { decodeEventLog } from 'viem';
+import { type AbiEvent, decodeEventLog, getAbiItem, toEventSelector } from 'viem';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import agentAbi from '@/lib/abi/EVMAIAgent.json';
 import useOneMetadataSend from '@/features/history/useOneMetadataSend';
 import useFeeTokenCheck from '@/hooks/useFeeTokenCheck';
 import usePromptsSwitch from '@/hooks/usePromptsSwitch';
@@ -280,5 +281,79 @@ describe('a paid send mined with no request event in its receipt', () => {
 		const { outcome } = await settle(m => m.branchConversationMutation as never, BRANCH);
 
 		expect(outcome).toMatchObject({ reason: 'request-not-found' });
+	});
+});
+
+const AGENT = '0x00000000000000000000000000000000000000a9';
+const topicOf = (name: string) =>
+	toEventSelector(getAbiItem({ abi: agentAbi.abi, name }) as AbiEvent);
+
+const SENDS = [
+	['a prompt', (m: Mutations) => m.initiatePromptMutation, PROMPT, 'PromptSubmitted'],
+	['a regenerate', (m: Mutations) => m.regenerateMutation, REGENERATE, 'RegenerationRequested'],
+	['a branch', (m: Mutations) => m.branchConversationMutation, BRANCH, 'BranchRequested'],
+] as const;
+
+// The request event is there but cannot be read: still mined, so still told as sent.
+describe('a paid send whose request event cannot be read', () => {
+	it.each(SENDS)(
+		'%s whose event does not decode is told as sent',
+		async (_name, pick, variables, eventName) => {
+			vi.mocked(sendAndConfirmTransaction).mockResolvedValue({
+				status: 'success',
+				logs: [{ address: AGENT, topics: [topicOf(eventName)], data: '0x' }],
+			} as never);
+
+			const { outcome, onSuccess } = await settle(pick as never, variables);
+
+			expect(outcome).toMatchObject({ reason: 'request-not-found' });
+			expect(warned().map(([shown]) => shown)).toEqual(['Sent, Request Not Found']);
+			expect(toast.error).not.toHaveBeenCalled();
+			expect(console.error).not.toHaveBeenCalled();
+			expect(onSuccess).not.toHaveBeenCalled();
+			expect(reports()).toHaveLength(1);
+		},
+	);
+
+	it.each(SENDS)(
+		'%s whose event decodes without its ids is told as sent',
+		async (_name, pick, variables, eventName) => {
+			vi.mocked(sendAndConfirmTransaction).mockResolvedValue({
+				status: 'success',
+				logs: [{ address: AGENT, topics: [topicOf(eventName)], data: '0x' }],
+			} as never);
+			vi.mocked(decodeEventLog).mockReturnValueOnce({ eventName, args: {} } as never);
+
+			const { outcome, onSuccess } = await settle(pick as never, variables);
+
+			expect(outcome).toMatchObject({ reason: 'request-not-found' });
+			expect(warned().map(([shown]) => shown)).toEqual(['Sent, Request Not Found']);
+			expect(toast.error).not.toHaveBeenCalled();
+			expect(console.error).not.toHaveBeenCalled();
+			expect(onSuccess).not.toHaveBeenCalled();
+		},
+	);
+});
+
+// A prompt's or regeneration's fee is held by the escrow, so it can be refunded if what was
+// asked for never appears. A branch's fee is paid, not held, so nothing is promised for it.
+describe('how the fee comes back for a send whose request was not found', () => {
+	it.each([
+		['a prompt', (m: Mutations) => m.initiatePromptMutation, PROMPT],
+		['a regenerate', (m: Mutations) => m.regenerateMutation, REGENERATE],
+	])('%s says a refund can be claimed an hour after it was sent', async (_name, pick, variables) => {
+		await settle(pick as never, variables);
+
+		const { description } = warned()[0][1] as { description: string };
+		expect(description).toMatch(/held by the escrow/i);
+		expect(description).toMatch(/refund .*an hour after it was sent/i);
+		expect(description).toMatch(/Dashboard/);
+	});
+
+	it('a branch promises no refund', async () => {
+		await settle(m => m.branchConversationMutation as never, BRANCH);
+
+		const { description } = warned()[0][1] as { description: string };
+		expect(description).not.toMatch(/refund|escrow/i);
 	});
 });
