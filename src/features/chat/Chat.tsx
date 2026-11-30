@@ -483,8 +483,9 @@ export default function Chat() {
 				onSaveFailed: () => {
 					if (isStillActive(activeConversationId)) setEditingMessageId(null);
 				},
-				// Sent and not yet confirmed, so it may still be paid for: the edit is closed so it is not
-				// sent again, unless another conversation is open now. The notice says what happened.
+				// Sent and not yet confirmed, or confirmed with no request in its receipt, so it may have
+				// been paid for: the edit is closed so it is not sent again, unless another conversation
+				// is open now. The notice says what happened.
 				onError: error => {
 					if (error instanceof TransactionNotConfirmedError && isStillActive(activeConversationId))
 						setEditingMessageId(null);
@@ -849,9 +850,10 @@ export default function Chat() {
 					});
 					openCancelWindow(confirmedAt);
 				},
-				// Sent and not yet confirmed, so it may still be paid for: the composer is cleared so it
-				// is not sent again, unless another conversation is open now. The notice says what
-				// happened, and the sync shows the prompt if it lands.
+				// Sent and not yet confirmed, or confirmed with no request in its receipt, so it may have
+				// been paid for: the composer is cleared so it is not sent again, unless another
+				// conversation is open now. The notice says what happened, and the sync shows the prompt
+				// if it lands.
 				onError: error => {
 					if (error instanceof TransactionNotConfirmedError && isStillActive(activeConversationId))
 						reset();

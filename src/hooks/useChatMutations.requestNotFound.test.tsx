@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react';
 
+import * as Sentry from '@sentry/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { toast } from 'sonner';
 import { sendAndConfirmTransaction } from 'thirdweb';
 import { decodeEventLog } from 'viem';
-import * as Sentry from '@sentry/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import useOneMetadataSend from '@/features/history/useOneMetadataSend';
@@ -264,15 +264,17 @@ describe('a paid send mined with no request event in its receipt', () => {
 		await settle(m => m.initiatePromptMutation as never, PROMPT);
 		await settle(m => m.branchConversationMutation as never, BRANCH);
 
-		expect(reports().map(([, context]) => (context as { tags: { send: string } }).tags.send)).toEqual(
-			['prompt', 'branch'],
-		);
+		expect(
+			reports().map(([, context]) => (context as { tags: { send: string } }).tags.send),
+		).toEqual(['prompt', 'branch']);
 	});
 
 	it('a log from another contract is not the request event', async () => {
 		vi.mocked(sendAndConfirmTransaction).mockResolvedValue({
 			status: 'success',
-			logs: [{ address: '0x0000000000000000000000000000000000000001', topics: ['0x00'], data: '0x' }],
+			logs: [
+				{ address: '0x0000000000000000000000000000000000000001', topics: ['0x00'], data: '0x' },
+			],
 		} as never);
 
 		const { outcome } = await settle(m => m.branchConversationMutation as never, BRANCH);

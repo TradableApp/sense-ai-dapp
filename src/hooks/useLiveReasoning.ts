@@ -66,9 +66,10 @@ interface LiveReasoningInput {
  * setting unset, or no session key, it starts nothing and shows nothing.
  *
  * A stream stops when the stored answer lands (what was shown is then compared with it and a
- * difference reported once), when the answer stops being awaited (cancel, refund, another
- * conversation opened), when the component unmounts, and when the wallet or session changes;
- * in each case what was shown is cleared.
+ * difference reported once, and a stream the server kept answering 503 is reported as a
+ * stall), when the answer stops being awaited (cancel, refund, another conversation opened),
+ * when the component unmounts, and when the wallet or session changes; in each case what was
+ * shown is cleared.
  */
 export default function useLiveReasoning({
 	messages,
@@ -113,11 +114,13 @@ export default function useLiveReasoning({
 		const pending = new Set(pendingKey ? pendingKey.split(',') : []);
 
 		const land = (id: string) => {
-			sessions.get(id)?.stop();
+			const stored = storedAnswerFor(messages, id);
+			// A stored answer that landed lets the session report a stream that never served it.
+			if (stored) sessions.get(id)?.land();
+			else sessions.get(id)?.stop();
 			sessions.delete(id);
 			ended.delete(id);
 			const live = readLiveViews().get(id);
-			const stored = storedAnswerFor(messages, id);
 			if (live && stored) {
 				reconcileWithStored(id, live, stored);
 				if (provisionalRef.current.has(id)) {
@@ -136,6 +139,7 @@ export default function useLiveReasoning({
 				sessionKey,
 				endpoint,
 				startStream: options => startFrameStream({ ...options, isHidden }),
+				isHidden,
 				onState: state => {
 					setLiveView(id, state);
 					if (state.answer && !provisionalRef.current.has(id)) {

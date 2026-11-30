@@ -29,6 +29,7 @@ import {
 	receiptRefunded,
 } from '@/lib/nothingRefunded';
 import { NotRecordedError, notRecordedMessage } from '@/lib/notRecorded';
+import { requestNotFound } from '@/lib/paidSendReceiptReport';
 import { PaymentSwitchedOffError } from '@/lib/paymentGate';
 import {
 	BRANCH_ACTION,
@@ -60,7 +61,9 @@ type SendOptions = Parameters<typeof sendAndConfirmTransaction>[0];
  * transaction succeeded or reverted: anything but `success` throws `TransactionRevertedError`
  * for `action`, so nothing after it runs as if it had happened. A receipt that has not come
  * within thirdweb's wait throws `TransactionNotConfirmedError`: the transaction was sent and
- * may still be mined. The only sender here (the receipt-status guard).
+ * may still be mined. The only sender here (the receipt-status guard). A paid send whose
+ * successful receipt holds no request event throws the same error, with `request-not-found`
+ * (`requestNotFound`), where its ids are read.
  *
  * thirdweb's wait is 100 blocks, and `sendAndConfirmTransaction` takes no other: neither
  * thirdweb's chain definitions nor this repo give a chain's block time to set one from.
@@ -200,9 +203,10 @@ export function buildErrorHandler(
 			toast.error(title, { description });
 			return;
 		}
-		// Sent and not yet confirmed: it may still go through, so it is not called a failure.
+		// Sent and not yet confirmed, or confirmed with no request in its receipt: it may still
+		// show, so it is not called a failure.
 		if (error instanceof TransactionNotConfirmedError) {
-			const { title, description } = notConfirmedMessage(error.action);
+			const { title, description } = notConfirmedMessage(error.action, error.reason);
 			toast.warning(title, { description });
 			return;
 		}
@@ -500,8 +504,9 @@ export default function useChatMutations() {
 			genericOnError(error, action);
 		};
 
-	// A paid send that was not confirmed may still land: the history is asked for again, so a
-	// send that did shows through the sync. The messages query is keyed without the session key
+	// A paid send that was not confirmed may still land, and one mined with no request in its
+	// receipt may still show: the history is asked for again, so a send that did shows through
+	// the sync. The messages query is keyed without the session key
 	// (see Chat.tsx); a conversation id of 0 is a new conversation, which has no messages yet.
 	const onPaidSendFailure =
 		(action: string) =>
@@ -592,7 +597,8 @@ export default function useChatMutations() {
 					l.topics[0] === promptSubmittedTopic,
 			);
 
-			if (!log) throw new Error('PromptSubmitted event log not found in transaction receipt.');
+			// Mined, and the fee may be paid: told as sent, never as a failure to send again.
+			if (!log) throw requestNotFound(SEND_MESSAGE_ACTION, 'prompt');
 			const { args } = decodeEventLog({
 				abi: contractConfig.agent.abi,
 				topics: log.topics,
@@ -684,7 +690,7 @@ export default function useChatMutations() {
 					l.address.toLowerCase() === contractConfig.agent.address.toLowerCase() &&
 					l.topics[0] === eventTopic,
 			);
-			if (!log) throw new Error('RegenerationRequested event log not found.');
+			if (!log) throw requestNotFound(REGENERATE_ACTION, 'regenerate');
 			const { args } = decodeEventLog({
 				abi: contractConfig.agent.abi,
 				topics: log.topics,
@@ -763,7 +769,7 @@ export default function useChatMutations() {
 					l.address.toLowerCase() === contractConfig.agent.address.toLowerCase() &&
 					l.topics[0] === eventTopic,
 			);
-			if (!log) throw new Error('BranchRequested event log not found.');
+			if (!log) throw requestNotFound(BRANCH_ACTION, 'branch');
 			const { args } = decodeEventLog({
 				abi: contractConfig.agent.abi,
 				topics: log.topics,

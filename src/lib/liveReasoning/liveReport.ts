@@ -1,6 +1,7 @@
 /**
  * What the live reasoning overlay reports to Sentry: a difference between what was shown live
- * and what was stored (once per answer, by kind), and a refusal that means the stream can never
+ * and what was stored (once per answer, by kind), a live view that stopped making progress
+ * before its answer (once per answer, by kind), and a refusal that means the stream can never
  * work for this answer (once per page load, by kind). A report carries kinds only: never an
  * answer id, a proof, a URL or any text from a frame or an answer. A report never throws.
  */
@@ -16,6 +17,11 @@ export type MismatchKind =
 	| 'answer-attempt'
 	| 'answer-text';
 export type RefusalKind = 'bad-request' | 'proof-refused';
+/**
+ * Why a live view stopped before its answer: connections that moved nothing (`stalled`), no
+ * progress for the give-up time (`idle`), or a server that kept answering 503 (`unavailable`).
+ */
+export type StallKind = 'stalled' | 'idle' | 'unavailable';
 
 const reported = new Set<string>();
 
@@ -55,6 +61,19 @@ export function reportMismatch(
 		),
 		{ mismatch, ...(isReplica(replica) ? { replica } : {}) },
 		[mismatch],
+	);
+}
+
+/**
+ * A live view that stopped making progress before its answer. Once per answer, whatever the
+ * kind: the answer id keys that rule in memory and is not sent.
+ */
+export function reportStall(answerMessageId: string, stall: StallKind): void {
+	send(
+		`stall:${answerMessageId}`,
+		named('LiveReasoningStalled', `The live view stopped before its answer: ${stall}.`),
+		{ stall },
+		['stall', stall],
 	);
 }
 

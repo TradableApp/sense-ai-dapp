@@ -16,7 +16,7 @@ describe('reportStall', () => {
 		reportStall('42', 'idle');
 		reportStall('43', 'unavailable');
 
-		const calls = vi.mocked(Sentry.captureException).mock.calls;
+		const { calls } = vi.mocked(Sentry.captureException).mock;
 		expect(calls.map(([, context]) => context)).toEqual([
 			{
 				tags: { check: 'live-reasoning', stall: 'stalled' },

@@ -1,7 +1,10 @@
 /**
- * A transaction that was sent and whose receipt did not come within thirdweb's wait
- * (`waitForReceipt`, a bounded number of blocks). It may still be mined, so it is neither a
- * success nor a failure: the words say it is not confirmed yet and what may still happen.
+ * A paid send that is neither a success nor a failure. Either the transaction was sent and its
+ * receipt did not come within thirdweb's wait (`waitForReceipt`, a bounded number of blocks), so
+ * it may still be mined (`receipt-not-found`); or it was mined and succeeded but its receipt
+ * holds no request event to read the ids from (`request-not-found`), so its fee may have been
+ * paid and what it asked for may still show in the history. The words say which, and what may
+ * still happen; neither is told as "Not Sent".
  */
 import { CANCEL_ACTION, REFUND_ACTION } from '@/lib/feeTokenRefusal';
 import {
@@ -19,13 +22,22 @@ export function isReceiptNotFound(error: unknown): boolean {
 	return error instanceof Error && RECEIPT_NOT_FOUND.test(error.message);
 }
 
+export type NotConfirmedReason = 'receipt-not-found' | 'request-not-found';
+
 export class TransactionNotConfirmedError extends Error {
 	readonly action: string;
 
-	constructor(action: string, cause: unknown) {
-		super(`The transaction to ${action} was sent, but its receipt has not come yet.`);
+	readonly reason: NotConfirmedReason;
+
+	constructor(action: string, cause: unknown, reason: NotConfirmedReason = 'receipt-not-found') {
+		super(
+			reason === 'request-not-found'
+				? `The transaction to ${action} was confirmed, but its receipt holds no request.`
+				: `The transaction to ${action} was sent, but its receipt has not come yet.`,
+		);
 		this.name = 'TransactionNotConfirmedError';
 		this.action = action;
+		this.reason = reason;
 		this.cause = cause;
 	}
 }
@@ -73,12 +85,51 @@ const NOT_CONFIRMED_WORDS: Record<string, { title: string; description: string }
 	},
 };
 
+const REQUEST_NOT_FOUND_TITLE = 'Sent, Request Not Found';
+
+/**
+ * A mined send whose receipt names no request. Only the paid sends read ids from a receipt, so
+ * only they have words of their own here.
+ */
+const REQUEST_NOT_FOUND_WORDS: Record<string, { title: string; description: string }> = {
+	[SEND_MESSAGE_ACTION]: {
+		title: REQUEST_NOT_FOUND_TITLE,
+		description:
+			'The prompt was sent and its transaction was confirmed, but the prompt was not found in it. It may still appear in your history once it syncs. Sending it again would pay again.',
+	},
+	[REGENERATE_ACTION]: {
+		title: REQUEST_NOT_FOUND_TITLE,
+		description:
+			'The request for a new answer was sent and its transaction was confirmed, but the request was not found in it. The answer may still appear in your history. Sending it again would pay again.',
+	},
+	[BRANCH_ACTION]: {
+		title: REQUEST_NOT_FOUND_TITLE,
+		description:
+			'The branch was sent and its transaction was confirmed, but the branch was not found in it. It may still appear in your history once it is listed. Sending it again would pay again.',
+	},
+};
+
+const REQUEST_NOT_FOUND_FALLBACK = {
+	title: REQUEST_NOT_FOUND_TITLE,
+	description:
+		'The transaction was confirmed, but what it asked for was not found in it. It may still appear in your history.',
+};
+
 const NOT_CONFIRMED_FALLBACK = {
 	title: 'Not Confirmed',
 	description: 'The transaction was sent but is not confirmed yet and may still go through.',
 };
 
-/** What the user is told when the transaction for `action` was sent and not yet confirmed. */
-export function notConfirmedMessage(action: string): { title: string; description: string } {
+/**
+ * What the user is told when the transaction for `action` was sent and not yet confirmed, or
+ * (`request-not-found`) was confirmed with no request in its receipt.
+ */
+export function notConfirmedMessage(
+	action: string,
+	reason: NotConfirmedReason = 'receipt-not-found',
+): { title: string; description: string } {
+	if (reason === 'request-not-found') {
+		return REQUEST_NOT_FOUND_WORDS[action] ?? REQUEST_NOT_FOUND_FALLBACK;
+	}
 	return NOT_CONFIRMED_WORDS[action] ?? NOT_CONFIRMED_FALLBACK;
 }

@@ -8,7 +8,7 @@
  *                open `HELD_OPEN_MS` (the server ended it at its lifetime); after the server's
  *                `retry:` when nothing came and it ended sooner; with the backoff when
  *                something came and the cursor did not move, and after
- *                `MAX_STALLED_CONNECTIONS` such connections in a row, stop as `finished`
+ *                `MAX_STALLED_CONNECTIONS` such connections in a row, stop as `stalled`
  *   404/429/503  retry after `Retry-After` (never sooner than `MIN_RETRY_MS`)
  *   400/403/410  stop for good (`bad-request`, `proof-refused`, `finished`)
  *   other, or a network failure: retry with the shared jittered backoff from `MIN_RETRY_MS`
@@ -23,8 +23,11 @@
  * once a frame it delivered moved the cursor nowhere and the cursor has then not moved for
  * `STALLED_RESPONSE_MS`. Reading is linear in what arrives: each chunk is scanned once for line
  * ends, and an event holds at most `MAX_DATA_LINES_PER_EVENT` data lines. It gives up when the
- * cursor has not moved for `IDLE_GIVE_UP_MS`. While the tab is hidden (`isHidden`) no connection
- * is opened and the idle wait is paused; `wake` resumes from the cursor. The proof is put in the header and nowhere else:
+ * cursor has not moved for `IDLE_GIVE_UP_MS`: as `unavailable` when the last
+ * `UNAVAILABLE_RESPONSES_TO_REPORT` responses were 503 (the server cannot serve this run, for
+ * one over what it holds), and as `idle` otherwise; `isUnavailable` says the same at any time.
+ * While the tab is hidden (`isHidden`) no connection is opened and the idle wait is paused;
+ * `wake` resumes from the cursor. The proof is put in the header and nowhere else:
  * not in the URL, a log line or a report. Only `useLiveReasoning` starts it (the
  * `live-reasoning-ephemeral` guard).
  */
@@ -71,9 +74,14 @@ export const STALLED_RESPONSE_MS = 60_000;
 /**
  * Connections in a row that delivered something but moved the cursor nowhere (a frame that
  * cannot be applied, which the server replays each time, or a line too long to be a frame)
- * before the stream is given up as `finished`.
+ * before the stream is given up as `stalled`.
  */
 export const MAX_STALLED_CONNECTIONS = 5;
+/**
+ * Responses in a row that were 503 before the stream counts as one the server cannot serve. A
+ * network failure, which brings no response, neither adds to the count nor ends it.
+ */
+export const UNAVAILABLE_RESPONSES_TO_REPORT = 3;
 
 export interface StreamEvent {
 	id: string;
@@ -83,7 +91,20 @@ export interface StreamEvent {
 /** What became of a frame handed on: taken by the reducer (applied, held or a duplicate), or refused. */
 export type FrameVerdict = 'applied' | 'refused';
 
-export type StopReason = 'bad-request' | 'proof-refused' | 'finished' | 'idle';
+/**
+ * `finished` is the server's word (410) that the run is over. `stalled`, `idle` and
+ * `unavailable` are this reader giving up: see `startFrameStream`.
+ */
+export type StopReason =
+	| 'bad-request'
+	| 'proof-refused'
+	| 'finished'
+	| 'stalled'
+	| 'idle'
+	| 'unavailable';
+
+/** The reasons the server gives by its status. */
+type RefusedReason = 'bad-request' | 'proof-refused' | 'finished';
 
 /** The slice of a fetch `Response` the reader uses. */
 export interface StreamResponse {
@@ -120,15 +141,17 @@ export interface FrameStreamHandle {
 	reconnect(_fresh: boolean): void;
 	/** The tab is shown again: connects from the cursor if a connection was skipped while hidden. */
 	wake(): void;
+	/** Whether the last `UNAVAILABLE_RESPONSES_TO_REPORT` responses were all 503. */
+	isUnavailable(): boolean;
 }
 
 type ConnectionOutcome =
 	| { kind: 'ended'; sawEvents: boolean; malformed: boolean; held: boolean }
 	| { kind: 'retry'; afterMs: number | null; held: boolean }
-	| { kind: 'stop'; reason: Exclude<StopReason, 'idle'> }
+	| { kind: 'stop'; reason: RefusedReason }
 	| { kind: 'aborted' };
 
-const STOPS: Record<number, Exclude<StopReason, 'idle'>> = {
+const STOPS: Record<number, RefusedReason> = {
 	[STREAM_REFUSAL_STATUSES.badRequest]: 'bad-request',
 	[STREAM_REFUSAL_STATUSES.proof]: 'proof-refused',
 	[STREAM_REFUSAL_STATUSES.finished]: 'finished',
@@ -238,6 +261,8 @@ interface ReadOptions {
 	fetchImpl: StreamFetch;
 	onEvent: (_e: StreamEvent) => void;
 	onRetry: (_ms: number) => void;
+	/** Each response's status, as it arrives. */
+	onResponse: (_status: number) => void;
 	/** Settles once every frame handed on so far has been applied or dropped. */
 	settled: () => Promise<unknown>;
 	/** Rejects with `MalformedStreamError` when the connection is to be ended as stalled. */
@@ -303,6 +328,7 @@ async function readConnection(options: ReadOptions): Promise<ConnectionOutcome> 
 			// A redirect would carry the proof header to wherever it points.
 			redirect: 'error',
 		});
+		options.onResponse(response.status);
 		if (response.status !== 200) discardBody(response);
 		if (STOPS[response.status]) return { kind: 'stop', reason: STOPS[response.status] };
 		if (RETRY_AFTER_STATUSES.has(response.status)) {
@@ -337,6 +363,7 @@ export function startFrameStream(options: FrameStreamOptions): FrameStreamHandle
 	let generation = 0;
 	let failures = 0;
 	let stalled = 0;
+	let unavailableInARow = 0;
 	let progressCursor: string | null = null;
 	let freshNext = false;
 	let retryMs: number = STREAM_HTTP.sseRetryMs;
@@ -372,9 +399,11 @@ export function startFrameStream(options: FrameStreamOptions): FrameStreamHandle
 		options.onStop(reason);
 	};
 
+	const isUnavailable = () => unavailableInARow >= UNAVAILABLE_RESPONSES_TO_REPORT;
+
 	const armIdle = () => {
 		if (idleTimer) clearTimeout(idleTimer);
-		idleTimer = setTimeout(() => finish('idle'), IDLE_GIVE_UP_MS);
+		idleTimer = setTimeout(() => finish(isUnavailable() ? 'unavailable' : 'idle'), IDLE_GIVE_UP_MS);
 	};
 
 	/** Starts the idle wait again when the cursor has moved since it last did. */
@@ -495,6 +524,11 @@ export function startFrameStream(options: FrameStreamOptions): FrameStreamHandle
 			onRetry: ms => {
 				retryMs = Math.max(ms, MIN_RETRY_MS);
 			},
+			onResponse: status => {
+				if (!current()) return;
+				unavailableInARow =
+					status === STREAM_REFUSAL_STATUSES.unavailable ? unavailableInARow + 1 : 0;
+			},
 			settled: () => applying,
 			stalled: endedAsStalled,
 		});
@@ -507,7 +541,7 @@ export function startFrameStream(options: FrameStreamOptions): FrameStreamHandle
 		}
 		const cursorNow = options.getCursor();
 		const delay = delayAfter(outcome, cursorNow !== null && cursorNow !== cursorAtStart);
-		if (delay === 'give-up') finish('finished');
+		if (delay === 'give-up') finish('stalled');
 		else if (delay !== null) schedule(delay);
 	};
 
@@ -516,6 +550,7 @@ export function startFrameStream(options: FrameStreamOptions): FrameStreamHandle
 
 	return {
 		stop,
+		isUnavailable,
 		reconnect(fresh) {
 			if (stopped) return;
 			freshNext = fresh;
