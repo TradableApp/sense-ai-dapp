@@ -1,6 +1,9 @@
 # 5. Real-time cross-device sync + multi-TEE scaling (durable + live planes)
 
-**Status:** Accepted (deferred — backlog epic [CU-86d3cjj8n](https://app.clickup.com/t/86d3cjj8n))
+**Status:** Accepted. Built: Phase 1 (two escrow reads per block, no log watching) and the live
+plane as agreed below (the oracle's frames, its stream server in the TEE and the dApp's overlay,
+run end to end by the e2e suite on localnet); the live plane's testnet run is still to come. Not
+built: the Phase 2 push relay. Backlog epic [CU-86d3cjj8n](https://app.clickup.com/t/86d3cjj8n).
 **Applies to:** system-wide (`sense-ai-dapp`, `tokenized-ai-agent` oracle/ROFL, infra) — recorded here
 alongside the other decision logs; move to an oracle/infra `docs/decisions/` if one is created and
 leave a pointer.
@@ -11,12 +14,11 @@ leave a pointer.
 The dApp keeps conversation/usage state fresh by polling the subgraph: `useConversations` has a
 5-minute `staleTime`/`refetchInterval`, `useUsagePlan` a 1-minute `staleTime` + `refetchOnWindowFocus`.
 That was a deliberate cost choice — usage is overwhelmingly single-device, so a long poll plus a
-focus refetch covers the rare second device without paying for constant subgraph queries. An
-event-driven supplement already exists — `useLiveResponse` (`liveResponseEvents.ts`) invalidates
-these queries on `AnswerMessageAdded` / `ConversationBranched` / `MetadataUpdateRequested` and
-related events — but the poll is still the _primary_ freshness driver. Phase 1 below flips that
-primacy (events primary, poll fallback) and adds the events not yet watched; it is an incremental
-change, not a greenfield event build.
+focus refetch covers the rare second device without paying for constant subgraph queries. When
+this was written, `useLiveResponse` also watched contract logs (`AnswerMessageAdded`,
+`ConversationBranched`, `MetadataUpdateRequested` and related events) to invalidate these
+queries. That watch is gone: the dApp watches no contract logs. See Phase 1 below for what
+replaced it.
 
 Two pressures push beyond polling:
 
@@ -51,21 +53,23 @@ Model freshness as **two planes**, and keep the TEE coupled to the **prompt**, n
 | Lifetime               | permanent, cross-device                     | ephemeral, in-flight prompt only                  |
 | TEE ↔ device knowledge | none                                        | none — keyed by `answerMessageId`, not the device |
 
-**Phase 1 — dApp freshness (near-term, ships alone).** Make on-chain **event-driven invalidation
-the primary** mechanism, the poll a fallback: a dedicated WSS `watchContractEvent` filtered by the
-user's address — `AnswerMessageAdded` / `ConversationBranched` / `ConversationMetadataUpdated` on
-**EVMAIAgent** plus `PaymentFinalized` on **EVMAIAgentEscrow** — invalidates
-`['conversations'|'usagePlan'|'tokenBalance']`. Two of these are **additions to the current watch
-lists** (`liveResponseEvents.ts`): `ConversationAdded` (EVMAIAgent) is not in `AGENT_EVENT_NAMES`,
-and `PaymentFinalized` is not in `ESCROW_EVENT_NAMES` — and because the events span two contracts,
-this stays two `watchContractEvent` listeners (the existing agent/escrow split).
-This is near-real-time **and cheaper** — query only when something actually changed; an idle device
-holds a ~free WSS. **Decouple `syncWithRemote` from the read query** (background sync writes IndexedDB;
-the read query reads it and is invalidated by the sync). Tune windows + make polls visibility-aware,
-keeping the `getLastSyncedAt` catch-up reconcile as a missed-event safety net.
+**Phase 1 — dApp freshness, as built: two reads per block, no log watching.** The first sketch
+here made a contract log watch (`watchContractEvent` on the agent and the escrow) the primary
+trigger. That is not what the dApp does. Watching logs on Base's public endpoint costs one
+`eth_getLogs` per event per block, which tripped its rate limit, and mainnet.base.org refuses
+`eth_getLogs` outright. Instead `useLiveResponse` polls two `eth_call`s on the escrow once per
+block, batched into one request (`src/hooks/liveStateProbe.ts`): `pendingEscrowCount(user)`,
+which moves when a prompt or regeneration is paid into the escrow and when it is answered,
+cancelled or refunded, and `spendingLimits(user)`, which moves when a limit is set or cancelled
+and whenever a fee is taken from it. A branch, rename or delete is paid straight to the treasury
+and moves only the limit's spent amount, so only the two reads together see every paid action. A change drives the
+retry and backoff sync queue that invalidates the TanStack Query caches. It backs off on 429
+and pauses while the tab is hidden. The `no-log-watchers` guard keeps log watchers out of the
+dApp. The subgraph poll (`useConversations`, every 5 minutes) stays as the fallback. The sketch
+also proposed taking `syncWithRemote` out of the read query; that has not been done.
 
 **Phase 2 — content-free push relay (optional UX).** A 1st-party (Cloud Run/Firebase) service wakes
-**closed/background PWAs** where a WSS isn't held, sending a **content-free** "sync now" push (FCM);
+**closed/background PWAs** where no open page is polling, sending a **content-free** "sync now" push (FCM);
 the device then pulls + decrypts. The wallet→device-token map lives in the 1st-party backend, **not**
 the TEE. Metadata only — never plaintext.
 
@@ -106,8 +110,8 @@ the TEE. Metadata only — never plaintext.
   device registry and no per-user→TEE routing; existing `isJobFinalized` guard already provides
   duplicate-answer safety.
 - **Negative / cost:** a broker + attestation/authz layer for live streaming; a Postgres job-claim
-  table replacing the single-instance `p-queue`/`failed-jobs.json`; the dApp must hold a WSS and
-  reconcile missed events.
+  table replacing the single-instance `p-queue`/`failed-jobs.json`; the dApp polls the escrow once
+  per block while a page is open and visible (Phase 1 as built), in place of holding a WSS.
 - **HIGH-risk spikes (gate Phase 3):** (1) **ROFL shared-app-key derivation across replicas** — verify
   `rofl-appd` sealing semantics; without it, threshold/MPC decryption or client-side TEE selection is
   required (much harder). (2) **Live↔durable reasoning consistency** — the streamed reasoning must
@@ -117,10 +121,9 @@ the TEE. Metadata only — never plaintext.
   sticky routing to a TEE (unnecessary — the chain decouples devices from TEEs); shortening cache
   windows "for security" (the windows are not a security boundary).
 
-The multi-device e2e suite (CU-86d3bawhh) is the Phase-1 regression safety net, and once event-driven
-invalidation lands, the "live convergence on an already-open device" case also becomes cleanly
-testable (today it is verified by opening a fresh device, since a fetched query only re-syncs on its
-5-minute poll).
+The multi-device e2e suite (CU-86d3bawhh) is the Phase-1 regression safety net. The "live
+convergence on an already-open device" cases (`T-LIVE-01`/`T-LIVE-02`, below) are still
+`test.fixme`: they are verified by opening a fresh device.
 
 ### Current behaviour confirmed by e2e (2026-06-21, [CU-86d3dvxdy](https://app.clickup.com/t/86d3dvxdy))
 
@@ -140,6 +143,8 @@ not reliable today, with a sharper edge than the "5-minute lag" framing above:
   layer) independent of active-conversation pending state.
 - The desired behaviour is encoded as `test.fixme` `T-LIVE-01`/`T-LIVE-02` in
   `e2e/specs/live-sync.spec.ts` — un-fixme when Phase 1 lands.
+- This describes the code on that date. The log watch it names has since been replaced by the
+  per-block poll of two escrow reads (Phase 1 as built, above); the dApp watches no logs.
 
 ### Live plane as agreed (2026-11-21)
 
@@ -163,6 +168,12 @@ The live plane is built without a broker, and it differs from the Phase 3 sketch
   `useLiveReasoning`), writes none of it to IndexedDB, Redux, the query cache or browser storage,
   and keeps every chat rule (composer, cancel, paid sends) on the stored messages. With
   `VITE_REASONING_STREAM_URL` unset or the stream unreachable the chat is exactly as before.
+- **A stalled view is reported, by kind only.** A live view that stops before its answer for
+  want of progress (connections that moved nothing, ten minutes with no progress, or a stream
+  still answered 503 at the give-up or when the stored answer lands) is reported to Sentry once
+  per answer with its kind (`stall: stalled | idle | unavailable`), never an answer id, text, URL
+  or proof, and not once the tab has been hidden while the view was followed (a stream paused
+  while hidden cannot be told apart from a stalled one). What is shown does not change.
 
 The interface contract (names, limits, refusals, the shared test vector) lives in
 `tokenized-ai-agent/oracle/src/stream/streamContract.js` and its dApp copy
@@ -193,7 +204,7 @@ Known and accepted as they are; each is bounded, and the stored record is what i
   plaintext, and the stored answer file's size is public anyway.
 - **The server holds at most 1 MiB of frames per answer**, below the largest run the contract
   allows on paper. A run past it gets a 503 on the stream and the chat shows the stored answer
-  when it lands.
+  when it lands. The dApp reports such a view as a stall of kind `unavailable`.
 
 ### Connections behind the ROFL proxy (2026-11-26)
 

@@ -1,16 +1,31 @@
 # 6. Oracle authorization & rotation — multi-oracle role + shared decryption key
 
-**Status:** Accepted, partly implemented (tracked by
+**Status:** Accepted; built, except that the dApp checks the key it reads from chain rather than
+encrypting to it, and that a cut-over between two live oracles has not been exercised (tracked by
 [tokenized-ai-agent#42](https://github.com/TradableApp/tokenized-ai-agent/issues/42) +
-[CU-86d3cx5qt](https://app.clickup.com/t/86d3cx5qt)). Built: the oracle role on the contracts
-(`ORACLE_ROLE`, owner-only `addOracle` / `removeOracle`, the encryption key stored on the agent),
-an oracle that waits for its role instead of stopping, the subgraph's oracle set and change
-history, the e2e specs `T-GOV-ORACLE-01..03`, and the dApp reading the key from chain to check
-the key it is built with (it switches paid prompts off while the two differ or none is
-published; it still encrypts to the build's key). Not built yet: the dApp encrypting to the
-key it reads, the shared decryption key across oracles, and a cut-over between two live oracles.
-Who publishes the key, and what happens to it when an oracle is removed, is decided in
-[ADR-0007](0007-oracle-keys-from-the-rofl-key-service.md): the owner no longer sets it.
+[CU-86d3cx5qt](https://app.clickup.com/t/86d3cx5qt)). Built:
+
+- the oracle role on the agent contract: OpenZeppelin access control with `ORACLE_ROLE`
+  (`grantRole` / `revokeRole`), owner-only `addOracle` / `removeOracle`, and the `isOracle` read; the single
+  `setOracle` address is gone;
+- an oracle that waits for its role instead of stopping: without it, it answers nothing, keeps the
+  prompts queued and answers them once it holds the role;
+- the subgraph's oracle set (`Oracle`) and its immutable change history (`OracleChange`);
+- the shared decryption key, as decided in
+  [ADR-0007](0007-oracle-keys-from-the-rofl-key-service.md): the replicas of one ROFL app take the
+  same key from the ROFL key service, and the oracle publishes it on the agent;
+- the dApp reading that key from the agent (`oracleEncryptionKey()`, an `eth_call`, never the
+  subgraph) and comparing it with the key it is built with (`VITE_ORACLE_PUBLIC_KEY`): while the
+  two differ, or while no key is published on any network but localnet, prompts, regenerations,
+  branches, renames and deletes are switched off before anything is paid
+  (`src/lib/oracleKeyCheck.ts`, through the payment gate);
+- the e2e specs `T-GOV-ORACLE-01..03`.
+
+Not built: the dApp encrypting to the key it reads (it encrypts to the build's key, so a new key
+needs a new build before paid actions reopen), and a cut-over between two live oracles, which the
+localnet's single oracle process does not exercise. Who publishes the key, and what happens to it
+when an oracle is removed, is decided in ADR-0007: the owner no longer sets it.
+
 **Applies to:** system-wide (`tokenized-ai-agent` contracts + oracle, `sense-ai-subgraph`,
 `sense-ai-dapp`) — recorded here alongside the other decision logs; move to an oracle/infra
 `docs/decisions/` if one is created and leave a pointer.
@@ -18,12 +33,13 @@ Who publishes the key, and what happens to it when an oracle is removed, is deci
 
 ## Context
 
-`EVMAIAgent` authorizes the oracle with a single mutable `address public oracle` and an `onlyOracle`
-modifier (`msg.sender == oracle`, reverts `UnauthorizedOracle`). `setOracle(address)` is an **atomic
-single-address swap** (owner-only). Answer/state submission — `submitAnswer` and two siblings — is
-`onlyOracle`-gated. Crucially, the oracle's **signer keypair is also its ECIES decryption identity**:
-the dApp encrypts each prompt's session key to that key (`VITE_ORACLE_PUBLIC_KEY`, today build-baked
-into the dApp env and never read from chain).
+When this was written, `EVMAIAgent` authorized the oracle with a single mutable
+`address public oracle` and an `onlyOracle` modifier (`msg.sender == oracle`, reverts
+`UnauthorizedOracle`). `setOracle(address)` was an **atomic single-address swap** (owner-only).
+Answer/state submission — `submitAnswer` and two siblings — was `onlyOracle`-gated. Crucially, the
+oracle's **signer keypair was also its ECIES decryption identity**: the dApp encrypted each
+prompt's session key to that key (`VITE_ORACLE_PUBLIC_KEY`, baked into the
+dApp's build; at the time it was never read from chain).
 
 The SenseAI e2e campaign (Area 9d, `T-GOV-ORACLE-02`) demonstrated cross-layer that a **naive oracle
 rotation is not zero-downtime**: rotating `setOracle` while a prompt is in flight leaves the running
@@ -82,7 +98,9 @@ Adopt **multi-oracle role-based authorization + a shared decryption key** ("Opti
 - **Phased delivery:** P1 contract (AccessControl + `ORACLE_ROLE`, grant/revoke, events, storage-safe
   UUPS, Hardhat tests for overlap/no-orphan) → P2 oracle (multi-oracle + shared key + remove the
   FATAL-wedge) → P3 subgraph (oracle-set indexing) → P4 dApp (read active key from chain) → P5 e2e
-  (assert a _sequenced_ rotation is zero-downtime, replacing the current orphan guard).
+  (assert a _sequenced_ rotation is zero-downtime, replacing the current orphan guard). P1, P2, P3
+  and P5 are built. P4 is built as a check: the dApp reads the key and switches paid actions off
+  when it is not the key the build encrypts to, and does not yet encrypt to the key it reads.
 - **e2e:** `T-GOV-ORACLE-02` used to assert that a rotation orphaned the prompt in flight. It now
   asserts the opposite for a rotation with an overlap, and `T-GOV-ORACLE-03` asserts that an oracle
   whose role is removed mid-flight keeps the prompt and answers it once the role is back. The

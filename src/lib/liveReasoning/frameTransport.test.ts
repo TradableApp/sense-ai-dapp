@@ -20,6 +20,7 @@ import {
 	type StreamFetch,
 	type StreamRequestInit,
 	type StreamResponse,
+	UNAVAILABLE_RESPONSES_TO_REPORT,
 } from './frameTransport';
 
 const URL_42 = 'https://stream.example/stream/42';
@@ -452,13 +453,13 @@ describe('the frame transport', () => {
 			['a frame that is never applied, replayed on every connection', () => ok([event(1)])],
 			['an over-long line', () => ok([LONG_LINE])],
 			['a frame that is never applied, then an over-long line', () => ok([event(1), LONG_LINE])],
-		])('%s: a bounded number of requests, then it stops as finished', async (_case, respond) => {
+		])('%s: a bounded number of requests, then it stops as stalled', async (_case, respond) => {
 			const h = start([], { applies: false, repeat: respond });
 
 			await vi.advanceTimersByTimeAsync(LONG_SPAN_MS);
 
 			expect(h.fetchImpl).toHaveBeenCalledTimes(MAX_STALLED_CONNECTIONS);
-			expect(h.stops).toEqual(['finished']);
+			expect(h.stops).toEqual(['stalled']);
 		});
 
 		it('backs off between connections that made no progress, doubling from 1 s', async () => {
@@ -726,7 +727,7 @@ describe('the frame transport', () => {
 
 				expect(line.length).toBeGreaterThan(MAX_LINE_CHARS);
 				expect(h.fetchImpl).toHaveBeenCalledTimes(MAX_STALLED_CONNECTIONS);
-				expect(h.stops).toEqual(['finished']);
+				expect(h.stops).toEqual(['stalled']);
 			},
 		);
 
@@ -775,7 +776,7 @@ describe('the frame transport', () => {
 
 			expect(h.events).toEqual([]);
 			expect(h.fetchImpl).toHaveBeenCalledTimes(MAX_STALLED_CONNECTIONS);
-			expect(h.stops).toEqual(['finished']);
+			expect(h.stops).toEqual(['stalled']);
 		});
 	});
 
@@ -789,7 +790,7 @@ describe('the frame transport', () => {
 			expect(MAX_DATA_LINES_PER_EVENT).toBe(1);
 			expect(h.events).toEqual([]);
 			expect(h.fetchImpl).toHaveBeenCalledTimes(MAX_STALLED_CONNECTIONS);
-			expect(h.stops).toEqual(['finished']);
+			expect(h.stops).toEqual(['stalled']);
 		});
 
 		it('refuses an event of many empty data lines at its second line', async () => {
@@ -799,7 +800,7 @@ describe('the frame transport', () => {
 			await vi.advanceTimersByTimeAsync(30 * 60 * 1000);
 
 			expect(h.events).toEqual([]);
-			expect(h.stops).toEqual(['finished']);
+			expect(h.stops).toEqual(['stalled']);
 		});
 
 		it('reads a line that arrives a few characters at a time in time that grows with its length only', async () => {
@@ -830,7 +831,7 @@ describe('the frame transport', () => {
 			// Each connection hands on no frame past the cap, then is ended; a few such end it all.
 			expect(h.events.length).toBe(MAX_STALLED_CONNECTIONS * MAX_REFUSED_FRAMES_PER_CONNECTION);
 			expect(h.fetchImpl).toHaveBeenCalledTimes(MAX_STALLED_CONNECTIONS);
-			expect(h.stops).toEqual(['finished']);
+			expect(h.stops).toEqual(['stalled']);
 		});
 
 		it('hands on the frames of a chunk one at a time, each once the one before has settled', async () => {
@@ -969,5 +970,112 @@ describe('the frame transport', () => {
 			expect(signals.filter(signal => !signal?.aborted)).toHaveLength(1);
 			h.handle.stop();
 		});
+	});
+});
+
+// A run the server no longer holds frames for is answered 503 until it ends: the live view
+// cannot follow it. The transport tells that apart from a stream that is merely quiet.
+describe('a stream the server keeps answering as unavailable', () => {
+	it('gives up as unavailable, not idle, when only 503s came before the give-up', async () => {
+		const h = start([], { repeat: () => refusal(503, '5') });
+
+		await vi.advanceTimersByTimeAsync(IDLE_GIVE_UP_MS);
+
+		expect(h.stops).toEqual(['unavailable']);
+		expect(h.handle.isUnavailable()).toBe(true);
+	});
+
+	it('says so after the set number of 503s in a row, and not before', async () => {
+		const h = start([], { repeat: () => refusal(503, '5') });
+		await vi.advanceTimersByTimeAsync(0);
+
+		for (let n = 1; n < UNAVAILABLE_RESPONSES_TO_REPORT; n += 1) {
+			expect(h.handle.isUnavailable()).toBe(false);
+			// eslint-disable-next-line no-await-in-loop
+			await vi.advanceTimersByTimeAsync(5_000);
+		}
+		expect(h.fetchImpl).toHaveBeenCalledTimes(UNAVAILABLE_RESPONSES_TO_REPORT);
+		expect(h.handle.isUnavailable()).toBe(true);
+		expect(UNAVAILABLE_RESPONSES_TO_REPORT).toBe(3);
+		h.handle.stop();
+	});
+
+	it('gives up as idle when a response other than 503 came after them', async () => {
+		const h = start([refusal(503, '1'), refusal(503, '1'), refusal(503, '1')]);
+
+		await vi.advanceTimersByTimeAsync(IDLE_GIVE_UP_MS);
+
+		expect(h.handle.isUnavailable()).toBe(false);
+		expect(h.stops).toEqual(['idle']);
+	});
+
+	it.each([
+		[404, 'not open yet'],
+		[429, 'busy'],
+	])('counts a %i (%s) as no 503', async status => {
+		const h = start([], { repeat: () => refusal(status, '5') });
+
+		await vi.advanceTimersByTimeAsync(IDLE_GIVE_UP_MS);
+
+		expect(h.handle.isUnavailable()).toBe(false);
+		expect(h.stops).toEqual(['idle']);
+	});
+});
+
+describe('what counts toward a stream the server cannot serve', () => {
+	// A network failure brings no response: it says nothing about whether the server holds the run.
+	it('counts 503s on either side of a network failure as in a row', async () => {
+		const h = start(
+			[refusal(503, '1'), new TypeError('network error'), refusal(503, '1'), refusal(503, '1')],
+			{ repeat: () => refusal(404, '60') },
+		);
+
+		for (let n = 0; n < 10 && h.fetchImpl.mock.calls.length < 4; n += 1) {
+			// eslint-disable-next-line no-await-in-loop
+			await vi.advanceTimersByTimeAsync(1_000);
+		}
+
+		expect(h.fetchImpl).toHaveBeenCalledTimes(4);
+		expect(h.handle.isUnavailable()).toBe(true);
+		h.handle.stop();
+	});
+
+	// A reconnect leaves the connection it replaced behind: what that one is answered says
+	// nothing about the stream now.
+	it('does not count a 503 that answers a connection already replaced', async () => {
+		let answerStale: (_r: StreamResponse) => void = () => undefined;
+		const answers: Array<() => Promise<StreamResponse>> = [
+			async () => refusal(503, '1'),
+			async () => refusal(503, '1'),
+			() =>
+				new Promise<StreamResponse>(resolve => {
+					answerStale = resolve;
+				}),
+		];
+		// Each request after those stays unanswered, so nothing else moves the count.
+		const fetchImpl = vi.fn(
+			(_url: string, _init: StreamRequestInit) =>
+				answers.shift()?.() ?? new Promise<StreamResponse>(() => {}),
+		);
+		const handle = startFrameStream({
+			url: URL_42,
+			proof: PROOF,
+			onEvent: () => undefined,
+			getCursor: () => null,
+			onStop: () => undefined,
+			fetchImpl: fetchImpl as unknown as StreamFetch,
+			random: () => 0,
+		});
+		await vi.advanceTimersByTimeAsync(2_000);
+		expect(fetchImpl).toHaveBeenCalledTimes(3);
+
+		handle.reconnect(false);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(fetchImpl).toHaveBeenCalledTimes(4);
+		answerStale(refusal(503, '1'));
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(handle.isUnavailable()).toBe(false);
+		handle.stop();
 	});
 });

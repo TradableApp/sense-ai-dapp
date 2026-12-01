@@ -1,18 +1,22 @@
+import * as Sentry from '@sentry/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { decryptBytes } from '@/lib/crypto';
 import { LIMITS, MAX_SEALED_FRAME_CHARS } from '@/lib/liveReasoning/contract';
 import {
 	type FrameStreamOptions,
+	IDLE_GIVE_UP_MS,
 	MAX_STALLED_CONNECTIONS,
 	startFrameStream,
 	type StreamFetch,
 	type StreamResponse,
 } from '@/lib/liveReasoning/frameTransport';
 import type { LiveAnswerState } from '@/lib/liveReasoning/liveReducer';
+import { forgetLiveReports } from '@/lib/liveReasoning/liveReport';
 
 import { type SessionEnd, startLiveAnswerSession } from './liveAnswerSession';
 
+vi.mock('@sentry/react', () => ({ captureException: vi.fn() }));
 vi.mock('@/lib/crypto', () => ({ decryptBytes: vi.fn() }));
 vi.mock('@/lib/liveReasoning/streamProof', () => ({ default: async () => 'proof-42' }));
 
@@ -95,6 +99,8 @@ function runSession(replayed: number) {
 beforeEach(() => {
 	vi.useFakeTimers();
 	vi.mocked(decryptBytes).mockReset();
+	vi.mocked(Sentry.captureException).mockClear();
+	forgetLiveReports();
 });
 
 afterEach(() => {
@@ -102,26 +108,26 @@ afterEach(() => {
 });
 
 describe('a live answer session over the real transport', () => {
-	it('asks a bounded number of times for a frame it cannot decrypt, then stops as finished', async () => {
+	it('asks a bounded number of times for a frame it cannot decrypt, then stops as stalled', async () => {
 		vi.mocked(decryptBytes).mockRejectedValue(new Error('OperationError'));
 		const h = runSession(0);
 
 		await vi.advanceTimersByTimeAsync(LONG_SPAN_MS);
 
 		expect(h.fetchImpl).toHaveBeenCalledTimes(MAX_STALLED_CONNECTIONS);
-		expect(h.ends).toEqual(['finished']);
+		expect(h.ends).toEqual(['stalled']);
 		// A dropped frame changes nothing shown, so it re-renders nothing.
 		expect(h.states).toEqual([]);
 	});
 
-	it('asks a bounded number of times for a frame the schema refuses, then stops as finished', async () => {
+	it('asks a bounded number of times for a frame the schema refuses, then stops as stalled', async () => {
 		vi.mocked(decryptBytes).mockResolvedValue(bytesOf({ ...frame(0, RESET), type: 'token' }));
 		const h = runSession(0);
 
 		await vi.advanceTimersByTimeAsync(LONG_SPAN_MS);
 
 		expect(h.fetchImpl).toHaveBeenCalledTimes(MAX_STALLED_CONNECTIONS);
-		expect(h.ends).toEqual(['finished']);
+		expect(h.ends).toEqual(['stalled']);
 	});
 
 	it('polls again at once after each poll whose frame was applied', async () => {
@@ -170,7 +176,7 @@ describe('a live answer session', () => {
 			endpoint: ENDPOINT,
 			startStream: given => {
 				options = given;
-				return { stop: vi.fn(), reconnect: vi.fn(), wake: vi.fn() };
+				return { stop: vi.fn(), reconnect: vi.fn(), wake: vi.fn(), isUnavailable: () => false };
 			},
 			onState: state => states.push(state),
 			onEnd: () => undefined,
@@ -259,5 +265,160 @@ describe('a live answer session', () => {
 		await expect(stream.onEvent({ id: `${RUN}.0`, data: sealed(0) })).resolves.toBe('applied');
 
 		expect(h.states).toHaveLength(1);
+	});
+});
+
+const unavailable = (): StreamResponse => ({
+	status: 503,
+	headers: new Headers({ 'Retry-After': '5' }),
+	body: null,
+});
+
+/** A session over the real transport, answered by `respond` on every request. */
+function sessionOver(respond: () => StreamResponse, hidden = { value: false }) {
+	const fetchImpl = vi.fn(async () =>
+		fetchImpl.mock.calls.length > STORM_CAP ? held() : respond(),
+	);
+	const ends: SessionEnd[] = [];
+	const session = startLiveAnswerSession({
+		answerMessageId: '42',
+		sessionKey: {} as CryptoKey,
+		endpoint: ENDPOINT,
+		startStream: options =>
+			startFrameStream({
+				...options,
+				fetchImpl: fetchImpl as unknown as StreamFetch,
+				random: () => 0,
+			}),
+		onState: () => undefined,
+		onEnd: end => ends.push(end),
+		isHidden: () => hidden.value,
+	});
+	return { fetchImpl, ends, session };
+}
+
+const reports = () => vi.mocked(Sentry.captureException).mock.calls;
+
+/** The one report sent: by kind, with nothing that names the answer, the proof or the stream. */
+function expectOneStallReport(kind: string) {
+	expect(reports()).toHaveLength(1);
+	const [error, context] = reports()[0];
+	expect(context).toEqual({
+		tags: { check: 'live-reasoning', stall: kind },
+		fingerprint: ['live-reasoning', 'stall', kind],
+	});
+	const sent = JSON.stringify([String(error), (error as Error).name, context]);
+	expect(sent).not.toMatch(/42|proof|stream\.example/);
+}
+
+// A live view that stops making progress before its answer is reported once, by kind, so a
+// stream that never works is seen. Nothing on screen changes.
+describe('a live view that stalls is reported', () => {
+	it('reports stalled connections once, by kind', async () => {
+		vi.mocked(decryptBytes).mockRejectedValue(new Error('OperationError'));
+		const h = runSession(0);
+
+		await vi.advanceTimersByTimeAsync(LONG_SPAN_MS);
+
+		expect(h.ends).toEqual(['stalled']);
+		expectOneStallReport('stalled');
+	});
+
+	it('reports the give-up after ten minutes without progress, by kind', async () => {
+		const h = sessionOver(held);
+
+		await vi.advanceTimersByTimeAsync(IDLE_GIVE_UP_MS);
+
+		expect(h.ends).toEqual(['idle']);
+		expectOneStallReport('idle');
+	});
+
+	it('reports a stream answered 503 until the give-up as unavailable', async () => {
+		const h = sessionOver(unavailable);
+
+		await vi.advanceTimersByTimeAsync(IDLE_GIVE_UP_MS);
+
+		expect(h.ends).toEqual(['unavailable']);
+		expectOneStallReport('unavailable');
+	});
+
+	it('reports a stream answered 503 until the stored answer landed as unavailable', async () => {
+		const h = sessionOver(unavailable);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(reports()).toHaveLength(0);
+
+		h.session.land();
+
+		expectOneStallReport('unavailable');
+		const calls = h.fetchImpl.mock.calls.length;
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(h.fetchImpl).toHaveBeenCalledTimes(calls);
+	});
+
+	it('reports nothing when the stored answer lands on a stream that was working', async () => {
+		const h = sessionOver(held);
+		await vi.advanceTimersByTimeAsync(60_000);
+
+		h.session.land();
+
+		expect(reports()).toHaveLength(0);
+	});
+
+	it('reports nothing for a run the server says is finished', async () => {
+		const h = sessionOver(() => ({ status: 410, headers: new Headers(), body: null }));
+
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(h.ends).toEqual(['finished']);
+		expect(reports()).toHaveLength(0);
+	});
+
+	it('reports nothing when the tab was hidden and the stream has not moved on since', async () => {
+		vi.mocked(decryptBytes).mockRejectedValue(new Error('OperationError'));
+		const h = runSession(0);
+		// The hook wakes every session when the tab is shown again.
+		h.session.wake();
+
+		await vi.advanceTimersByTimeAsync(LONG_SPAN_MS);
+
+		expect(h.ends).toEqual(['stalled']);
+		expect(reports()).toHaveLength(0);
+	});
+
+	it('reports a stall again once the stream has moved on after the tab was shown', async () => {
+		let stream: FrameStreamOptions | null = null;
+		const session = startLiveAnswerSession({
+			answerMessageId: '42',
+			sessionKey: {} as CryptoKey,
+			endpoint: ENDPOINT,
+			startStream: given => {
+				stream = given;
+				return { stop: vi.fn(), reconnect: vi.fn(), wake: vi.fn(), isUnavailable: () => false };
+			},
+			onState: () => undefined,
+			onEnd: () => undefined,
+		});
+		await vi.advanceTimersByTimeAsync(0);
+		if (!stream) throw new Error('The stream was not started.');
+		const opened: FrameStreamOptions = stream;
+		session.wake();
+		// A frame applied after the tab was shown: the stream is live again from here.
+		vi.mocked(decryptBytes).mockResolvedValue(bytesOf(frame(0, RESET)));
+		await expect(opened.onEvent({ id: `${RUN}.0`, data: sealed(0) })).resolves.toBe('applied');
+
+		opened.onStop('stalled');
+
+		expectOneStallReport('stalled');
+	});
+
+	it('reports nothing when the tab is hidden as the view stops', async () => {
+		const hidden = { value: false };
+		const h = sessionOver(unavailable, hidden);
+		await vi.advanceTimersByTimeAsync(60_000);
+		hidden.value = true;
+
+		h.session.land();
+
+		expect(reports()).toHaveLength(0);
 	});
 });
