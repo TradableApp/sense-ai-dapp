@@ -385,6 +385,32 @@ describe('a live view that stalls is reported', () => {
 		expect(reports()).toHaveLength(0);
 	});
 
+	it('reports a stall again once the stream has moved on after the tab was shown', async () => {
+		let stream: FrameStreamOptions | null = null;
+		const session = startLiveAnswerSession({
+			answerMessageId: '42',
+			sessionKey: {} as CryptoKey,
+			endpoint: ENDPOINT,
+			startStream: given => {
+				stream = given;
+				return { stop: vi.fn(), reconnect: vi.fn(), wake: vi.fn(), isUnavailable: () => false };
+			},
+			onState: () => undefined,
+			onEnd: () => undefined,
+		});
+		await vi.advanceTimersByTimeAsync(0);
+		if (!stream) throw new Error('The stream was not started.');
+		const opened: FrameStreamOptions = stream;
+		session.wake();
+		// A frame applied after the tab was shown: the stream is live again from here.
+		vi.mocked(decryptBytes).mockResolvedValue(bytesOf(frame(0, RESET)));
+		await expect(opened.onEvent({ id: `${RUN}.0`, data: sealed(0) })).resolves.toBe('applied');
+
+		opened.onStop('stalled');
+
+		expectOneStallReport('stalled');
+	});
+
 	it('reports nothing when the tab is hidden as the view stops', async () => {
 		const hidden = { value: false };
 		const h = sessionOver(unavailable, hidden);
