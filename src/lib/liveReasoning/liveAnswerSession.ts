@@ -9,10 +9,10 @@
  * A view that stops before its answer because the stream made no progress is reported once,
  * by kind only (`reportStall`): connections that moved nothing (`stalled`), the give-up after
  * no progress (`idle`), and a server that kept answering 503 (`unavailable`), whether until the
- * give-up or until the stored answer landed (`land`). Not when the tab was hidden at any time
- * since the session began (the hook wakes every session when the tab is shown again, and the
- * give-up clock is paused while it is hidden), nor while it is hidden: a session that was hidden
- * once reports no stall for the rest of its life, even if the tab then stays shown.
+ * give-up or until the stored answer landed (`land`). Not while the tab is hidden, and not after
+ * it was hidden until the stream has moved on again: the hook wakes every session when the tab
+ * is shown again, and from then until a frame next moves the cursor a stall cannot be told from
+ * the pause. Once the cursor has moved the stream is live again, and a later stall is reported.
  *
  * The state is published (`onState`) only when something shown changed: a dropped frame, a
  * duplicate or a frame held after a gap re-renders nothing, so a stream of junk cannot make the
@@ -67,7 +67,8 @@ export interface LiveAnswerSessionOptions {
 export interface LiveAnswerSession {
 	stop(): void;
 	/**
-	 * The stored answer landed: stops, and reports a stream the server was still answering 503
+	 * The stored answer landed: stops without calling `onEnd` (the caller that lands an answer
+	 * does its own tidying), and reports a stream the server was still answering 503
 	 * for when the stored answer landed (`unavailable`).
 	 */
 	land(): void;
@@ -103,10 +104,9 @@ async function readFrame(sessionKey: CryptoKey, event: StreamEvent) {
 export function startLiveAnswerSession(options: LiveAnswerSessionOptions): LiveAnswerSession {
 	const now = options.now ?? Date.now;
 	const isHidden = options.isHidden ?? (() => false);
-	// Set when the tab is shown again (`wake`) and never cleared: once a session has been hidden
-	// it reports no stall for the rest of its life, also while the tab stays shown. On purpose:
-	// a stream paused while hidden cannot be told apart from one that stalled.
-	let wasHidden = false;
+	// Set when the tab is shown again (`wake`) and cleared when a frame next moves the cursor:
+	// between the two, a stream paused while hidden cannot be told apart from one that stalled.
+	let hiddenSinceProgress = false;
 	let state = initialLiveState(options.answerMessageId);
 	let handle: FrameStreamHandle | null = null;
 	let stopped = false;
@@ -150,6 +150,7 @@ export function startLiveAnswerSession(options: LiveAnswerSessionOptions): LiveA
 			? applyFrame(state, read.frame, read.eventId, now())
 			: { state: dropFrame(state), effect: 'none' as const };
 		state = result.state;
+		if (cursorOf(state) !== cursorOf(before)) hiddenSinceProgress = false;
 		if (shownChanged(before, state)) options.onState(state);
 		carryOut(result.effect);
 		watchGap();
@@ -158,7 +159,7 @@ export function startLiveAnswerSession(options: LiveAnswerSessionOptions): LiveA
 	};
 
 	const reportStallIfSeen = (stall: StallKind) => {
-		if (!wasHidden && !isHidden()) reportStall(options.answerMessageId, stall);
+		if (!hiddenSinceProgress && !isHidden()) reportStall(options.answerMessageId, stall);
 	};
 
 	const onStop = (reason: StopReason) => {
@@ -199,7 +200,7 @@ export function startLiveAnswerSession(options: LiveAnswerSessionOptions): LiveA
 		stop,
 		land,
 		wake: () => {
-			wasHidden = true;
+			hiddenSinceProgress = true;
 			handle?.wake();
 		},
 	};

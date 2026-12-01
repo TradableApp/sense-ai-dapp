@@ -373,7 +373,7 @@ describe('a live view that stalls is reported', () => {
 		expect(reports()).toHaveLength(0);
 	});
 
-	it('reports nothing when the tab was hidden at some point, as the give-up clock paused then', async () => {
+	it('reports nothing when the tab was hidden and the stream has not moved on since', async () => {
 		vi.mocked(decryptBytes).mockRejectedValue(new Error('OperationError'));
 		const h = runSession(0);
 		// The hook wakes every session when the tab is shown again.
