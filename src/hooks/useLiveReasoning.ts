@@ -66,8 +66,9 @@ interface LiveReasoningInput {
  * setting unset, or no session key, it starts nothing and shows nothing.
  *
  * A stream stops when the stored answer lands (what was shown is then compared with it and a
- * difference reported once, and a stream the server kept answering 503 is reported as a
- * stall), when the answer stops being awaited (cancel, refund, another conversation opened),
+ * difference reported once, and a stream the server was still answering 503 for is reported as
+ * a stall; only a view whose run finished answering is compared, so a view that stalled before
+ * that is never also reported as a difference), when the answer stops being awaited (cancel, refund, another conversation opened),
  * when the component unmounts, and when the wallet or session changes; in each case what was
  * shown is cleared.
  */

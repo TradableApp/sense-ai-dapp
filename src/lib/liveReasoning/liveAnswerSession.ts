@@ -11,7 +11,8 @@
  * no progress (`idle`), and a server that kept answering 503 (`unavailable`), whether until the
  * give-up or until the stored answer landed (`land`). Not when the tab was hidden at any time
  * since the session began (the hook wakes every session when the tab is shown again, and the
- * give-up clock is paused while it is hidden), nor while it is hidden.
+ * give-up clock is paused while it is hidden), nor while it is hidden: a session that was hidden
+ * once reports no stall for the rest of its life, even if the tab then stays shown.
  *
  * The state is published (`onState`) only when something shown changed: a dropped frame, a
  * duplicate or a frame held after a gap re-renders nothing, so a stream of junk cannot make the
@@ -67,7 +68,7 @@ export interface LiveAnswerSession {
 	stop(): void;
 	/**
 	 * The stored answer landed: stops, and reports a stream the server was still answering 503
-	 * for, which never showed this answer.
+	 * for when the stored answer landed (`unavailable`).
 	 */
 	land(): void;
 	/** The tab is shown again: the stream resumes from the cursor if it paused while hidden. */
@@ -102,7 +103,9 @@ async function readFrame(sessionKey: CryptoKey, event: StreamEvent) {
 export function startLiveAnswerSession(options: LiveAnswerSessionOptions): LiveAnswerSession {
 	const now = options.now ?? Date.now;
 	const isHidden = options.isHidden ?? (() => false);
-	// Set when the tab is shown again (`wake`): it was hidden for part of this session.
+	// Set when the tab is shown again (`wake`) and never cleared: once a session has been hidden
+	// it reports no stall for the rest of its life, also while the tab stays shown. On purpose:
+	// a stream paused while hidden cannot be told apart from one that stalled.
 	let wasHidden = false;
 	let state = initialLiveState(options.answerMessageId);
 	let handle: FrameStreamHandle | null = null;
@@ -165,6 +168,9 @@ export function startLiveAnswerSession(options: LiveAnswerSessionOptions): LiveA
 	};
 
 	const land = () => {
+		// Only `unavailable` is asked here. A `stalled` or `idle` end, and an `unavailable` one at
+		// the give-up, have already stopped the session (and reported) through `onStop`, so
+		// `stopped` is true by now; only a stream still answered 503 is left running.
 		if (!stopped && handle?.isUnavailable()) reportStallIfSeen('unavailable');
 		stop();
 	};
