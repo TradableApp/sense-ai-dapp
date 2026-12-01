@@ -36,9 +36,13 @@ was not done, and the contracts offer no way back.
    allows it (the fee token check, the prompts switch and the oracle key check) and with the fee
    it has just read as the maximum (ADR-0010). These checks make an action that is paid for and
    never done less likely; they do not make its fee refundable.
-3. **For the $SENSE launch the remedy is an operator one.** When the oracle does not complete a
-   branch, rename or delete, an alert names the transaction. The operator then has the oracle
-   read that event again, or refunds the fee by hand.
+3. **For the $SENSE launch the remedy is an operator one.** Today, when the oracle gives up on a
+   branch, rename or delete it has read, it raises an alert: a failure it does not retry names
+   the event and its block, and a job whose retries are used up also names the transaction. A
+   payload it cannot read is dropped as the sender's, with no alert for that event, and an event
+   the oracle never reads raises none. The decision: every such alert is to name the
+   transaction, and an operator is to be able to have the oracle read that event again. Both
+   are to be built in the oracle's own change; until then the operator refunds the fee by hand.
 4. **Holding these fees in escrow is planned as a contract upgrade**, to be made before a token
    with market value becomes the fee token.
 

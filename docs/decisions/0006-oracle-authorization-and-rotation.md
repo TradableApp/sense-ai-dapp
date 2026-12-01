@@ -1,7 +1,7 @@
 # 6. Oracle authorization & rotation — multi-oracle role + shared decryption key
 
 **Status:** Accepted; built, except that the dApp checks the key it reads from chain rather than
-encrypting to it (tracked by
+encrypting to it, and that a cut-over between two live oracles has not been exercised (tracked by
 [tokenized-ai-agent#42](https://github.com/TradableApp/tokenized-ai-agent/issues/42) +
 [CU-86d3cx5qt](https://app.clickup.com/t/86d3cx5qt)). Built:
 

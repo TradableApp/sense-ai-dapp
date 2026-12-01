@@ -1,6 +1,9 @@
 # 5. Real-time cross-device sync + multi-TEE scaling (durable + live planes)
 
-**Status:** Accepted (deferred — backlog epic [CU-86d3cjj8n](https://app.clickup.com/t/86d3cjj8n))
+**Status:** Accepted. Built: Phase 1 (two escrow reads per block, no log watching) and the live
+plane as agreed below (the oracle's frames, its stream server in the TEE and the dApp's overlay,
+run end to end by the e2e suite on localnet); the live plane's testnet run is still to come. Not
+built: the Phase 2 push relay. Backlog epic [CU-86d3cjj8n](https://app.clickup.com/t/86d3cjj8n).
 **Applies to:** system-wide (`sense-ai-dapp`, `tokenized-ai-agent` oracle/ROFL, infra) — recorded here
 alongside the other decision logs; move to an oracle/infra `docs/decisions/` if one is created and
 leave a pointer.
@@ -56,8 +59,10 @@ trigger. That is not what the dApp does. Watching logs on Base's public endpoint
 `eth_getLogs` per event per block, which tripped its rate limit, and mainnet.base.org refuses
 `eth_getLogs` outright. Instead `useLiveResponse` polls two `eth_call`s on the escrow once per
 block, batched into one request (`src/hooks/liveStateProbe.ts`): `pendingEscrowCount(user)`,
-which moves on every paid action and every answer, cancel or refund, and `spendingLimits(user)`,
-which moves when a limit is set or cancelled and when a fee is taken. A change drives the
+which moves when a prompt or regeneration is paid into the escrow and when it is answered,
+cancelled or refunded, and `spendingLimits(user)`, which moves when a limit is set or cancelled
+and whenever a fee is taken from it. A branch, rename or delete is paid straight to the treasury
+and moves only the limit's spent amount, so only the two reads together see every paid action. A change drives the
 retry and backoff sync queue that invalidates the TanStack Query caches. It backs off on 429
 and pauses while the tab is hidden. The `no-log-watchers` guard keeps log watchers out of the
 dApp. The subgraph poll (`useConversations`, every 5 minutes) stays as the fallback. The sketch
@@ -167,7 +172,8 @@ The live plane is built without a broker, and it differs from the Phase 3 sketch
   want of progress (connections that moved nothing, ten minutes with no progress, or a stream
   still answered 503 at the give-up or when the stored answer lands) is reported to Sentry once
   per answer with its kind (`stall: stalled | idle | unavailable`), never an answer id, text, URL
-  or proof, and not when the tab was hidden. What is shown does not change.
+  or proof, and not once the tab has been hidden while the view was followed (a stream paused
+  while hidden cannot be told apart from a stalled one). What is shown does not change.
 
 The interface contract (names, limits, refusals, the shared test vector) lives in
 `tokenized-ai-agent/oracle/src/stream/streamContract.js` and its dApp copy
