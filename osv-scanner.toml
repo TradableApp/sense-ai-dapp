@@ -83,16 +83,6 @@ effectiveUntil = 2027-02-28
 reason = "uuid 8.3.2, uuid 9.0.1: required as ^8 by @metamask/sdk and ^9 by @metamask/utils, under the wagmi connectors that thirdweb's x402 dependency brings in; fixed only in 11.1.1 and later majors. Not in the shipped bundle."
 
 [[IgnoredVulns]]
-id = "GHSA-58qx-3vcg-4xpx"
-effectiveUntil = 2027-02-28
-reason = "ws 8.18.0, 8.18.2, 8.18.3: pinned exactly by the viem copies under @walletconnect/utils and by the viem version this repo holds. Fixed in 8.20.1, but Bun cannot apply it: an override sets every copy of ws, and this tree also holds ws 7 (@walletconnect/jsonrpc-ws-connection). Node-only; not in the shipped bundle, where the browser's own WebSocket is used."
-
-[[IgnoredVulns]]
-id = "GHSA-96hv-2xvq-fx4p"
-effectiveUntil = 2027-02-28
-reason = "ws 8.18.0, 8.18.2, 8.18.3: pinned exactly by the viem copies under @walletconnect/utils and by the viem version this repo holds. Fixed in 8.21.0, but Bun cannot apply it: an override sets every copy of ws, and this tree also holds ws 7 (@walletconnect/jsonrpc-ws-connection). Node-only; not in the shipped bundle, where the browser's own WebSocket is used."
-
-[[IgnoredVulns]]
 id = "GHSA-mrhx-c7xc-m3w5"
 effectiveUntil = 2027-02-28
 reason = "zod 3.22.4, 3.25.75, 3.25.76: required as zod 3 by thirdweb (exactly), x402, @coinbase/cdp-sdk and @reown/appkit-wallet; fixed only in zod 4.6.6, and no zod 3 release has the fix. Zod 3 code is in the shipped bundle through these wallet libraries. The app's own validation uses zod 4.6.7."
