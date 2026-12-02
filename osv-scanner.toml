@@ -33,9 +33,19 @@ effectiveUntil = 2027-02-28
 reason = "glob 11.1.0, glob 13.0.7: fixed only in glob 14; required as ^11 by workbox-build (vite-plugin-pwa) and ^13 by @sentry/bundler-plugins. Build tooling only; not in the shipped bundle."
 
 [[IgnoredVulns]]
+id = "GHSA-qxr8-q827-836c"
+effectiveUntil = 2027-02-28
+reason = "glob 13.0.7: required as ^13.0.6 by @sentry/bundler-plugins; fixed only in glob 14.0.6, and the 13.x line has no fix. Its ignore patterns come from this repository's build settings. Build tooling only; not in the shipped bundle."
+
+[[IgnoredVulns]]
 id = "GHSA-g3hv-75wg-m249"
 effectiveUntil = 2027-02-28
 reason = "minimatch 10.2.6: fixed only in minimatch 11; required as ^10 by glob, graphql-config and workbox-build. Build tooling only; not in the shipped bundle."
+
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+effectiveUntil = 2027-02-28
+reason = "minimatch 10.2.6: required as ^10 by glob 11 and 13, graphql-config and workbox-build; fixed only in minimatch 11.0.8. The advisory concerns minimatch.escape(). Build and type-generation tooling only; not in the shipped bundle."
 
 [[IgnoredVulns]]
 id = "GHSA-4qx8-w7c3-pj3p"
