@@ -3,10 +3,14 @@ import { REFUND_UNLOCK_MARGIN_MS } from '@/lib/refund';
 import { expect, test } from '../fixtures';
 import { LIVE_STACK } from '../helpers/chain';
 import { ESCROW_ADDRESS, fundAndActivatePlan, TOKEN_ADDRESS } from '../helpers/contracts';
+import { zeroFees } from '../helpers/feeAmounts';
 import { getPromptRequests, waitForGraph } from '../helpers/graph';
 import {
+	getEscrowEntry,
+	getEscrowFees,
 	getFeeTokenBalance,
 	getLatestBlockTimestamp,
+	getSpendingLimit,
 	increaseTime,
 	processRefund,
 } from '../helpers/hardhat';
@@ -47,6 +51,11 @@ test.describe('Refunds — stuck-prompt refund (T-REFUND)', () => {
 		freshUserAccount,
 	}) => {
 		const owner = freshUserAccount.address;
+		const { promptFee } = await getEscrowFees(ESCROW_ADDRESS);
+		// With a fee of zero, charged and not charged give the same balance.
+		expect(zeroFees({ promptFee }), 'fees this check derives from, at zero').toEqual([]);
+		const balanceBefore = await getFeeTokenBalance(TOKEN_ADDRESS, owner);
+		const spentBefore = (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount;
 		await freshChatPage.goto();
 
 		// Submit a prompt the oracle never answers → the escrow is debited and the job stays
@@ -62,8 +71,16 @@ test.describe('Refunds — stuck-prompt refund (T-REFUND)', () => {
 		);
 		const stuck = pendingReqs.find(isPending)!;
 
-		// The escrow holds the prompt fee now (balance already debited at submission).
+		// The escrow holds the prompt fee now: the wallet is at balanceBefore - promptFee, the plan
+		// at spentBefore + promptFee, and the entry holds exactly promptFee, still pending.
 		const balanceWhileStuck = await getFeeTokenBalance(TOKEN_ADDRESS, owner);
+		expect(balanceWhileStuck).toBe(balanceBefore - promptFee);
+		expect((await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount).toBe(
+			spentBefore + promptFee,
+		);
+		const held = await getEscrowEntry(ESCROW_ADDRESS, stuck.id);
+		expect(held.amount).toBe(promptFee);
+		expect(held.status).toBe('PENDING');
 
 		// Advance EVM time past the 1h refund window, then claim on-chain (signed by the user).
 		await increaseTime(REFUND_TIMEOUT_S + 1);
@@ -79,6 +96,11 @@ test.describe('Refunds — stuck-prompt refund (T-REFUND)', () => {
 		// Contract: the escrowed fee is returned to the wallet.
 		const balanceAfterRefund = await getFeeTokenBalance(TOKEN_ADDRESS, owner);
 		expect(balanceAfterRefund).toBeGreaterThan(balanceWhileStuck);
+		// A refund returns all of it: (balanceBefore - promptFee) + promptFee = balanceBefore.
+		expect(balanceAfterRefund).toBe(balanceBefore);
+		// The plan gets all of it back too: (spentBefore + promptFee) - promptFee = spentBefore.
+		expect((await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount).toBe(spentBefore);
+		expect((await getEscrowEntry(ESCROW_ADDRESS, stuck.id)).status).toBe('REFUNDED');
 	});
 
 	test('T-REFUND-02: an answered prompt cannot be refunded (job finalized)', async ({
@@ -86,6 +108,10 @@ test.describe('Refunds — stuck-prompt refund (T-REFUND)', () => {
 		freshUserAccount,
 	}) => {
 		const owner = freshUserAccount.address;
+		const { promptFee } = await getEscrowFees(ESCROW_ADDRESS);
+		// With a fee of zero, charged and not charged give the same balance.
+		expect(zeroFees({ promptFee }), 'fees this check derives from, at zero').toEqual([]);
+		const balanceBefore = await getFeeTokenBalance(TOKEN_ADDRESS, owner);
 		await freshChatPage.goto();
 
 		// A normal answered prompt finalizes the job, so its escrow is settled, not refundable.
@@ -101,6 +127,13 @@ test.describe('Refunds — stuck-prompt refund (T-REFUND)', () => {
 		await increaseTime(REFUND_TIMEOUT_S + 1);
 		await expect(processRefund(ESCROW_ADDRESS, owner, answered.id)).rejects.toThrow();
 
+		// The refused claim moved nothing: the wallet is still at balanceBefore - promptFee (the
+		// answered prompt's cost), and the entry still holds promptFee, settled as COMPLETE.
+		expect(await getFeeTokenBalance(TOKEN_ADDRESS, owner)).toBe(balanceBefore - promptFee);
+		const entry = await getEscrowEntry(ESCROW_ADDRESS, answered.id);
+		expect(entry.amount).toBe(promptFee);
+		expect(entry.status).toBe('COMPLETE');
+
 		// The finalized job is untouched: still answered, never refunded. (Asserting
 		// isAnswered too makes this a real subgraph check, not just "a reverted call didn't
 		// flip a flag" — a regression where processRefund silently succeeds would change one.)
@@ -115,6 +148,11 @@ test.describe('Refunds — stuck-prompt refund (T-REFUND)', () => {
 		freshUserAccount,
 	}) => {
 		const owner = freshUserAccount.address;
+		const { promptFee } = await getEscrowFees(ESCROW_ADDRESS);
+		// With a fee of zero, charged and not charged give the same balance.
+		expect(zeroFees({ promptFee }), 'fees this check derives from, at zero').toEqual([]);
+		const balanceBefore = await getFeeTokenBalance(TOKEN_ADDRESS, owner);
+		const spentBefore = (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount;
 		await freshChatPage.goto();
 
 		// Stuck prompt → escrow debited, job pending on-chain forever.
@@ -129,6 +167,9 @@ test.describe('Refunds — stuck-prompt refund (T-REFUND)', () => {
 		);
 		const stuck = pendingReqs.find(isPending)!;
 		const balanceWhileStuck = await getFeeTokenBalance(TOKEN_ADDRESS, owner);
+		// The escrow holds exactly the prompt fee: balanceBefore - promptFee in the wallet.
+		expect(balanceWhileStuck).toBe(balanceBefore - promptFee);
+		expect((await getEscrowEntry(ESCROW_ADDRESS, stuck.id)).amount).toBe(promptFee);
 
 		// On the dashboard the stuck request is auto-detected, but the window hasn't elapsed, so the
 		// UI shows "Wait 1h" — no Refund button yet. This is the wall-clock gate, closed.
@@ -171,6 +212,12 @@ test.describe('Refunds — stuck-prompt refund (T-REFUND)', () => {
 			reqs => reqs.some(r => r.id === stuck.id && r.isRefunded),
 			{ label: 'PromptRequest.isRefunded (via button)' },
 		);
-		expect(await getFeeTokenBalance(TOKEN_ADDRESS, owner)).toBeGreaterThan(balanceWhileStuck);
+		const balanceAfterRefund = await getFeeTokenBalance(TOKEN_ADDRESS, owner);
+		expect(balanceAfterRefund).toBeGreaterThan(balanceWhileStuck);
+		// All of it came back: (balanceBefore - promptFee) + promptFee = balanceBefore, and the plan
+		// is back at spentBefore.
+		expect(balanceAfterRefund).toBe(balanceBefore);
+		expect((await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount).toBe(spentBefore);
+		expect((await getEscrowEntry(ESCROW_ADDRESS, stuck.id)).status).toBe('REFUNDED');
 	});
 });

@@ -5,6 +5,7 @@ import { BUDGET } from '../helpers/budgets';
 import { CHAIN, LIVE_STACK } from '../helpers/chain';
 import { ESCROW_ADDRESS, fundAndActivatePlan, TOKEN_ADDRESS } from '../helpers/contracts';
 import { openDevice } from '../helpers/devices';
+import { CHAIN_READ_SETTLE_MS, zeroFees } from '../helpers/feeAmounts';
 import {
 	getConversations,
 	getConversationsWithLineage,
@@ -14,7 +15,7 @@ import {
 	getRegenerationRequests,
 	waitForGraph,
 } from '../helpers/graph';
-import { getPromptFee, getSpendingLimit } from '../helpers/hardhat';
+import { getEscrowFees, getFeeTokenBalance, getSpendingLimit } from '../helpers/hardhat';
 
 const SKIP_REASON =
 	'Skipped: requires Hardhat node + oracle + Graph node for multi-turn conversations (set E2E_LOCAL_SERVICES=1)';
@@ -107,6 +108,13 @@ test.describe('Branching (T-BRANCH)', () => {
 		freshHistoryPage,
 		freshUserAccount,
 	}) => {
+		const owner = freshUserAccount.address;
+		const { promptFee, branchFee } = await getEscrowFees(ESCROW_ADDRESS);
+		// With a fee of zero, charged and not charged give the same balance.
+		expect(zeroFees({ promptFee, branchFee }), 'fees this check derives from, at zero').toEqual([]);
+		const balanceBefore = await getFeeTokenBalance(TOKEN_ADDRESS, owner);
+		const spentBefore = (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount;
+
 		await freshChatPage.goto();
 		await freshChatPage.sendPromptAndWaitForResponse('Pre-branch message');
 		await freshChatPage.branchInNewChat();
@@ -117,6 +125,20 @@ test.describe('Branching (T-BRANCH)', () => {
 			convs => convs.length === 2,
 			{ label: 'branched conversation indexed' },
 		);
+
+		// Two paid actions, each counted once: the prompt escrowed promptFee (paid on to the
+		// treasury by its answer, from the escrow) and the branch paid branchFee from the wallet
+		// straight to the treasury. Wallet: balanceBefore - promptFee - branchFee. Each reading is
+		// polled for its exact value: a public node can answer from a block behind the last one.
+		await expect
+			.poll(() => getFeeTokenBalance(TOKEN_ADDRESS, owner), { timeout: CHAIN_READ_SETTLE_MS })
+			.toBe(balanceBefore - promptFee - branchFee);
+		// Both are charged to the plan and neither is given back: spentBefore + promptFee + branchFee.
+		await expect
+			.poll(async () => (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount, {
+				timeout: CHAIN_READ_SETTLE_MS,
+			})
+			.toBe(spentBefore + promptFee + branchFee);
 
 		// dApp: after a /history mount syncs it, both the original + the branch are listed.
 		await freshHistoryPage.goto();
@@ -275,7 +297,10 @@ test.describe('Branching (T-BRANCH)', () => {
 		expect(branch.branchedFrom!.id).toBe(originalConv.id);
 
 		const spendBefore = (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount;
-		const promptFee = await getPromptFee(ESCROW_ADDRESS);
+		const balanceBeforeRegen = await getFeeTokenBalance(TOKEN_ADDRESS, owner);
+		const { promptFee } = await getEscrowFees(ESCROW_ADDRESS);
+		// With a fee of zero, charged and not charged give the same balance.
+		expect(zeroFees({ promptFee }), 'fees this check derives from, at zero').toEqual([]);
 
 		// dApp: the inherited answer becomes version 2 of 2 inside the branch and hydrates.
 		await freshChatPage.regenerateAndWaitForNewVersion('default', 2);
@@ -317,8 +342,17 @@ test.describe('Branching (T-BRANCH)', () => {
 			payments => payments.some(p => p.id === regen.answerMessageId && p.status === 'COMPLETE'),
 			{ label: 'branch regeneration payment complete' },
 		);
-		const spendAfter = (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount;
-		expect(spendAfter - spendBefore).toBe(promptFee);
+		// Polled for the exact value: a public node can answer from a block behind the last one.
+		await expect
+			.poll(async () => (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount - spendBefore, {
+				timeout: CHAIN_READ_SETTLE_MS,
+			})
+			.toBe(promptFee);
+		// The regeneration escrowed promptFee from the wallet and its answer paid it on from the
+		// escrow, so the wallet is at balanceBeforeRegen - promptFee.
+		await expect
+			.poll(() => getFeeTokenBalance(TOKEN_ADDRESS, owner), { timeout: CHAIN_READ_SETTLE_MS })
+			.toBe(balanceBeforeRegen - promptFee);
 
 		// A second device: a pristine browser context (empty IndexedDB) on the same wallet. Nothing
 		// the first device wrote locally exists here, so what it shows is rebuilt from the subgraph

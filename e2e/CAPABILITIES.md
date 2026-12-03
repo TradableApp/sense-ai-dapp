@@ -47,7 +47,17 @@ real model calls and is kept out of every shard; the two `resilience-*` files ar
 **Contract (`hardhat.ts`):** `getBlockNumber`, `getBalance`, `mineBlocks`, `increaseTime`,
 `takeSnapshot`/`revertToSnapshot`; ERC-20 `getFeeTokenBalance`, `getEscrowBalance`,
 `getAllowance`; `fundFeeToken` (treasury transfer); `approveFeeToken`, `activatePlan`, `processRefund`; `getPromptFee`,
-`setPromptFee` (owner); `getSpendingLimit` → `{allowance, spentAmount, expiresAt}`.
+`setPromptFee` (owner); `getSpendingLimit` → `{allowance, spentAmount, expiresAt}`;
+`getEscrowFees` → `{promptFee, cancellationFee, branchFee, metadataUpdateFee}`; `getEscrowEntry(id)`
+→ `{user, amount, createdAt, status}` (status `PENDING | COMPLETE | REFUNDED`); `getFeeTokenDecimals`.
+
+**Fee amounts (`feeAmounts.ts`):** the chain-free half of the fee assertions. A spec reads the fees
+on the escrow just before the action it measures and asserts the user's own figures exactly: the
+wallet's balance, the plan's `spentAmount` and the escrow entry, all per user or per id, so they
+hold on testnet beside other accounts. The treasury's balance is never asserted: it is shared on
+testnet, and on the localnet it also takes earlier tests' late answers. `cancellationCharge`,
+`amountBeforeSymbol` and `shownAtPrecision` (an amount a page shows equals the chain's at the
+places the page rounds to); the reads' signatures are pinned to the synced escrow ABI.
 
 **Fee token (`feeToken.ts`, `transferRule.ts`):** `feeToken()` → `{symbol, transferable}`, read from
 `VITE_FEE_TOKEN` and the same profile data the app uses (`src/config/feeTokenConfig.ts`); it stops

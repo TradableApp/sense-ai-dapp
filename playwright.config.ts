@@ -6,6 +6,7 @@ import { defineConfig, devices, type Project } from '@playwright/test';
 import { BUDGET, RESILIENCE_BUDGET } from './e2e/helpers/budgets';
 import { CHAIN, getChainConfig, LIVE_STACK } from './e2e/helpers/chain';
 import { loadChainEnv } from './e2e/helpers/env';
+import { E2E_LOCALE } from './e2e/helpers/locale';
 import { offStackHostArgs } from './e2e/helpers/off-stack-hosts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -410,6 +411,12 @@ export default defineConfig({
 
 	use: {
 		baseURL: BASE_URL,
+		/**
+		 * One locale for every project, localnet and testnet alike (no project sets its own, so
+		 * this applies to all of them): the specs read amounts the app formats with the browser's
+		 * locale, and a host locale with a decimal comma would change what they read.
+		 */
+		locale: E2E_LOCALE,
 		/** Default assertion timeout — tight enough to catch regressions */
 		actionTimeout: 15_000,
 		/** `page.goto` waits for `load`; on a hosted build that is the CDN's time, so it is budgeted. */

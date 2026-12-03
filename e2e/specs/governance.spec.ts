@@ -101,8 +101,9 @@ test.describe('Governance config indexing (T-GOV-CFG)', () => {
 	// The treasury is owner-global state shared by the whole suite, and (unlike fees, which downstream
 	// tests read dynamically — see contract-cost.spec) a changed treasury would surprise later tests
 	// that assume the deploy default. So snapshot it and restore after each test to avoid leaking the
-	// change into the rest of the run. (Fee sentinels are intentionally NOT restored: no downstream
-	// test asserts an exact fee, and contract-cost reads/restores its own fee dynamically.)
+	// change into the rest of the run. (Fee sentinels are intentionally NOT restored: every downstream
+	// test that asserts an exact fee amount reads the fees from the escrow at run time and derives
+	// the amount from them, and contract-cost reads/restores its own fee dynamically.)
 	let originalTreasury: string | undefined;
 	let listedNewTreasury = false;
 	test.beforeEach(async () => {

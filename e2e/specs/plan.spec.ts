@@ -2,17 +2,29 @@ import { expect, test } from '../fixtures';
 import { CHAIN, LIVE_STACK } from '../helpers/chain';
 import { ESCROW_ADDRESS, feeTokenUnits, PLAN_ALLOWANCE, TOKEN_ADDRESS } from '../helpers/contracts';
 import {
+	amountBeforeSymbol,
+	CHAIN_READ_SETTLE_MS,
+	shownAtPrecision,
+	tokensFromBaseUnits,
+} from '../helpers/feeAmounts';
+import { feeToken } from '../helpers/feeToken';
+import {
 	activatePlan,
 	approveFeeToken,
 	fundFeeToken,
 	getAllowance,
 	getFeeTokenBalance,
+	getFeeTokenDecimals,
 	getSpendingLimit,
 	increaseTime,
 } from '../helpers/hardhat';
 
 const SKIP_REASON =
 	'Skipped: requires Hardhat node + deployed contracts (set E2E_LOCAL_SERVICES=1)';
+
+// The connected-wallet button rounds a fee token balance of one token or more to four places
+// (thirdweb's details button: `formatAccountTokenBalance` with four decimals at or above 1).
+const BALANCE_SHOWN_PLACES = 4;
 
 // Every test claims its own fresh account (ADR-0002): a brand-new user with no plan, funded
 // through the chain adapter so the same spec runs on localnet (deployer transfer) and on Base
@@ -63,6 +75,26 @@ test.describe('Spending plan management (T-PLAN)', () => {
 		const displayedBalance = await freshDashboardPage.allowanceValue.textContent();
 		expect(onChainBalance).toBeGreaterThan(0n);
 		expect(displayedBalance).toBeTruthy();
+
+		// With no plan, the amount shown is the connected-wallet button's balance of the fee
+		// token, which rounds to BALANCE_SHOWN_PLACES places for a balance of one token or more
+		// (the beforeEach funds PLAN_ALLOWANCE). It must be the chain's balance at that precision.
+		const decimals = await getFeeTokenDecimals(TOKEN_ADDRESS);
+		const expectedTokens = tokensFromBaseUnits(onChainBalance, decimals);
+		await expect
+			.poll(
+				async () =>
+					shownAtPrecision(
+						amountBeforeSymbol(
+							(await freshDashboardPage.allowanceValue.textContent()) ?? '',
+							feeToken().symbol,
+						),
+						expectedTokens,
+						BALANCE_SHOWN_PLACES,
+					),
+				{ timeout: CHAIN_READ_SETTLE_MS },
+			)
+			.toBe(true);
 	});
 
 	test('T-PLAN-05: Setting a plan authorizes an allowance without moving tokens', async ({
@@ -116,8 +148,16 @@ test.describe('Spending plan management (T-PLAN)', () => {
 		await freshPlanModal.fillAndSubmit(10, 30);
 		await freshPlanModal.waitForTxCompletion();
 
+		// The approval is the limit entered (10 tokens), not the wallet's balance or the maximum.
+		// Polled for that exact value: a public node can answer from a block behind the last one.
+		await expect
+			.poll(() => getAllowance(TOKEN_ADDRESS, freshUserAccount.address, ESCROW_ADDRESS), {
+				timeout: CHAIN_READ_SETTLE_MS,
+			})
+			.toBe(feeTokenUnits(10));
 		const allowance = await getAllowance(TOKEN_ADDRESS, freshUserAccount.address, ESCROW_ADDRESS);
 		expect(allowance).toBeGreaterThan(0n);
+		expect(allowance).toBe(feeTokenUnits(10));
 	});
 
 	test('T-PLAN-08: Manage Plan button opens modal', async ({
@@ -143,11 +183,19 @@ test.describe('Spending plan management (T-PLAN)', () => {
 		await freshPlanModal.fillAndSubmit(10, 30);
 		await freshPlanModal.waitForTxCompletion();
 
+		// The approval is polled for the 10-token limit entered above before anything is read, so
+		// the readings below are not taken from a block behind the plan's transactions.
+		await expect
+			.poll(() => getAllowance(TOKEN_ADDRESS, freshUserAccount.address, ESCROW_ADDRESS), {
+				timeout: CHAIN_READ_SETTLE_MS,
+			})
+			.toBe(feeTokenUnits(10));
 		const balanceBeforeCancel = await getFeeTokenBalance(TOKEN_ADDRESS, freshUserAccount.address);
 		// The plan left an approval for the escrow, so the revoke has a second step to take.
-		expect(
-			await getAllowance(TOKEN_ADDRESS, freshUserAccount.address, ESCROW_ADDRESS),
-		).toBeGreaterThan(0n);
+		const approval = await getAllowance(TOKEN_ADDRESS, freshUserAccount.address, ESCROW_ADDRESS);
+		expect(approval).toBeGreaterThan(0n);
+		// It is the 10-token limit entered above.
+		expect(approval).toBe(feeTokenUnits(10));
 
 		await freshDashboardPage.managePlanButton.click();
 		await freshPlanModal.revoke();

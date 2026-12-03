@@ -4,6 +4,13 @@ import { expect, test } from '../fixtures';
 import { LIVE_STACK } from '../helpers/chain';
 import { ESCROW_ADDRESS, fundAndActivatePlan, TOKEN_ADDRESS } from '../helpers/contracts';
 import { createWalletContext, openDevice, parseTokenAmount } from '../helpers/devices';
+import {
+	amountBeforeSymbol,
+	CHAIN_READ_SETTLE_MS,
+	shownAtPrecision,
+	tokensFromBaseUnits,
+	zeroFees,
+} from '../helpers/feeAmounts';
 import { feeToken } from '../helpers/feeToken';
 import { freshAccountPool } from '../helpers/fresh-account';
 import {
@@ -12,7 +19,13 @@ import {
 	getPromptRequests,
 	waitForGraph,
 } from '../helpers/graph';
-import { fundFeeToken, getFeeTokenBalance } from '../helpers/hardhat';
+import {
+	fundFeeToken,
+	getEscrowFees,
+	getFeeTokenBalance,
+	getFeeTokenDecimals,
+	getSpendingLimit,
+} from '../helpers/hardhat';
 import { AuthPage } from '../pages/AuthPage';
 import { ChatPage } from '../pages/ChatPage';
 import { HistoryPage } from '../pages/HistoryPage';
@@ -25,7 +38,12 @@ declare global {
 	}
 }
 
-const FAUCET_CREDIT = 10n ** 18n * 50n; // +50 of the fee token
+// Whole tokens credited in T-MULTI-06, scaled by the decimals the token reports.
+const FAUCET_CREDIT_TOKENS = 50;
+// Places the dashboard keeps for the plan's spent amount: Intl.NumberFormat's default maximum.
+const SPENT_SHOWN_PLACES = 3;
+// Places the plan dialog's "You have <X>" hint writes the balance with (toFixed(2)).
+const BALANCE_HINT_PLACES = 2;
 const SKIP_REASON =
 	'Skipped: requires Hardhat node + oracle + Graph node for the answer round-trip (set E2E_LOCAL_SERVICES=1)';
 
@@ -238,6 +256,14 @@ test.describe('Multi-device sync & wallet isolation (T-MULTI)', () => {
 	}) => {
 		const account = await accounts.claim();
 		await fundAndActivatePlan(account.address); // funds + authorises PLAN_ALLOWANCE (100 tokens)
+		const { promptFee } = await getEscrowFees(ESCROW_ADDRESS);
+		// With a fee of zero, charged and not charged give the same balance.
+		expect(zeroFees({ promptFee }), 'fees this check derives from, at zero').toEqual([]);
+		const decimals = await getFeeTokenDecimals(TOKEN_ADDRESS);
+		// +FAUCET_CREDIT_TOKENS whole tokens, at the decimals the token reports.
+		const faucetCredit = BigInt(FAUCET_CREDIT_TOKENS) * 10n ** BigInt(decimals);
+		const balanceBefore = await getFeeTokenBalance(TOKEN_ADDRESS, account.address);
+		const spentBefore = (await getSpendingLimit(ESCROW_ADDRESS, account.address)).spentAmount;
 
 		// Device A spends from the shared on-chain balance/allowance by sending a prompt.
 		const deviceA = await openDevice(browser, account, openContexts);
@@ -252,10 +278,26 @@ test.describe('Multi-device sync & wallet isolation (T-MULTI)', () => {
 		);
 
 		// The wallet is then credited more tokens (e.g. via the faucet/treasury).
-		await fundFeeToken(TOKEN_ADDRESS, account.address, FAUCET_CREDIT);
+		await fundFeeToken(TOKEN_ADDRESS, account.address, faucetCredit);
 
-		// The single on-chain balance now reflects BOTH the spend and the credit.
-		const onChainTokens = Number(await getFeeTokenBalance(TOKEN_ADDRESS, account.address)) / 1e18;
+		// The single on-chain balance now reflects BOTH the spend and the credit: one answered prompt
+		// (promptFee out, escrowed then paid on from the escrow) and one credit in, so
+		// balanceBefore - promptFee + faucetCredit. Polled for that exact value: a public node can
+		// answer from a block behind the credit it just confirmed.
+		const onChainBalance = balanceBefore - promptFee + faucetCredit;
+		await expect
+			.poll(() => getFeeTokenBalance(TOKEN_ADDRESS, account.address), {
+				timeout: CHAIN_READ_SETTLE_MS,
+			})
+			.toBe(onChainBalance);
+		const onChainTokens = tokensFromBaseUnits(onChainBalance, decimals);
+		// The plan was charged that one prompt: spentBefore + promptFee.
+		const spentAfter = spentBefore + promptFee;
+		await expect
+			.poll(async () => (await getSpendingLimit(ESCROW_ADDRESS, account.address)).spentAmount, {
+				timeout: CHAIN_READ_SETTLE_MS,
+			})
+			.toBe(spentAfter);
 
 		// A fresh device B reads the SAME shared state.
 		const deviceB = await openDevice(browser, account, openContexts);
@@ -266,6 +308,23 @@ test.describe('Multi-device sync & wallet isolation (T-MULTI)', () => {
 		expect(
 			parseTokenAmount((await deviceB.dashboard.spentValue.textContent()) ?? ''),
 		).toBeGreaterThan(0);
+		// The card shows spentAmount through Intl.NumberFormat, which keeps at most
+		// SPENT_SHOWN_PLACES places: the amount shown is the chain's spentAfter at that precision.
+		// Polled, as T-PLAN-04 does, so a refetch that lands after the first render is waited for.
+		await expect
+			.poll(
+				async () =>
+					shownAtPrecision(
+						amountBeforeSymbol(
+							(await deviceB.dashboard.spentValue.textContent()) ?? '',
+							feeToken().symbol,
+						),
+						tokensFromBaseUnits(spentAfter, decimals),
+						SPENT_SHOWN_PLACES,
+					),
+				{ timeout: CHAIN_READ_SETTLE_MS },
+			)
+			.toBe(true);
 
 		// And B sees the credited wallet balance. The balance is surfaced in the plan modal's
 		// insufficient-balance hint ("You have <X> <symbol> …"), which appears once the requested limit
@@ -278,9 +337,20 @@ test.describe('Multi-device sync & wallet isolation (T-MULTI)', () => {
 			new RegExp(`you have [\\d.]+ ${feeToken().symbol}`, 'i'),
 		);
 		await expect(balanceHint).toBeVisible({ timeout: 15_000 });
-		expect(
-			Math.abs(parseTokenAmount((await balanceHint.textContent()) ?? '') - onChainTokens),
-		).toBeLessThan(1);
+		// The hint writes the balance with toFixed(BALANCE_HINT_PLACES): it is the chain's balance
+		// at that precision, which is a tighter bound than within a token of it. Polled, as
+		// T-PLAN-04 does, so a hint not yet refreshed is read again.
+		await expect
+			.poll(
+				async () =>
+					shownAtPrecision(
+						amountBeforeSymbol((await balanceHint.textContent()) ?? '', feeToken().symbol),
+						onChainTokens,
+						BALANCE_HINT_PLACES,
+					),
+				{ timeout: CHAIN_READ_SETTLE_MS },
+			)
+			.toBe(true);
 	});
 
 	test('T-MULTI-07: switching wallets on the same device shows no data from the previous wallet', async ({
