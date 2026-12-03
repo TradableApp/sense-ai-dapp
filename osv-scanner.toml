@@ -33,9 +33,19 @@ effectiveUntil = 2027-02-28
 reason = "glob 11.1.0, glob 13.0.7: fixed only in glob 14; required as ^11 by workbox-build (vite-plugin-pwa) and ^13 by @sentry/bundler-plugins. Build tooling only; not in the shipped bundle."
 
 [[IgnoredVulns]]
+id = "GHSA-qxr8-q827-836c"
+effectiveUntil = 2027-02-28
+reason = "glob 13.0.7: required as ^13.0.6 by @sentry/bundler-plugins; fixed only in glob 14.0.6, and the 13.x line has no fix. Its ignore patterns come from this repository's build settings. Build tooling only; not in the shipped bundle."
+
+[[IgnoredVulns]]
 id = "GHSA-g3hv-75wg-m249"
 effectiveUntil = 2027-02-28
 reason = "minimatch 10.2.6: fixed only in minimatch 11; required as ^10 by glob, graphql-config and workbox-build. Build tooling only; not in the shipped bundle."
+
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+effectiveUntil = 2027-02-28
+reason = "minimatch 10.2.6: required as ^10 by glob 11 and 13, graphql-config and workbox-build; fixed only in minimatch 11.0.8. The advisory concerns minimatch.escape(). Build and type-generation tooling only; not in the shipped bundle."
 
 [[IgnoredVulns]]
 id = "GHSA-4qx8-w7c3-pj3p"
@@ -71,16 +81,6 @@ reason = "toml 3.0.0: pinned exactly by thirdweb 5.118.0, which this repo holds;
 id = "GHSA-w5hq-g745-h8pq"
 effectiveUntil = 2027-02-28
 reason = "uuid 8.3.2, uuid 9.0.1: required as ^8 by @metamask/sdk and ^9 by @metamask/utils, under the wagmi connectors that thirdweb's x402 dependency brings in; fixed only in 11.1.1 and later majors. Not in the shipped bundle."
-
-[[IgnoredVulns]]
-id = "GHSA-58qx-3vcg-4xpx"
-effectiveUntil = 2027-02-28
-reason = "ws 8.18.0, 8.18.2, 8.18.3: pinned exactly by the viem copies under @walletconnect/utils and by the viem version this repo holds. Fixed in 8.20.1, but Bun cannot apply it: an override sets every copy of ws, and this tree also holds ws 7 (@walletconnect/jsonrpc-ws-connection). Node-only; not in the shipped bundle, where the browser's own WebSocket is used."
-
-[[IgnoredVulns]]
-id = "GHSA-96hv-2xvq-fx4p"
-effectiveUntil = 2027-02-28
-reason = "ws 8.18.0, 8.18.2, 8.18.3: pinned exactly by the viem copies under @walletconnect/utils and by the viem version this repo holds. Fixed in 8.21.0, but Bun cannot apply it: an override sets every copy of ws, and this tree also holds ws 7 (@walletconnect/jsonrpc-ws-connection). Node-only; not in the shipped bundle, where the browser's own WebSocket is used."
 
 [[IgnoredVulns]]
 id = "GHSA-mrhx-c7xc-m3w5"
