@@ -28,7 +28,7 @@ avoided snapshot/revert for exactly this reason.
 **All full-stack e2e specs use the fresh-account-per-test pattern. `evm_snapshot`/`evm_revert`
 is not used for any spec that touches the subgraph.**
 
-- `beforeEach`: `fundABLE(...)` + `activatePlan(...)` for `freshUserAccount` so the composer is live.
+- `beforeEach`: `fundABLE(...)` (since renamed `fundFeeToken`, `e2e/helpers/hardhat.ts`) + `activatePlan(...)` for `freshUserAccount` so the composer is live.
 - Per-test fresh context + mock wallet impersonating that account (`freshChatPage` /
   `freshHistoryPage` fixtures, built on a shared `freshPage`).
 - Time-dependent paths use `increaseTime` (forward-only EVM time); the chain never rewinds.

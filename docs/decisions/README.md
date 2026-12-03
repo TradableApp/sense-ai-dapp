@@ -21,7 +21,7 @@ is preserved.
 | [0009](0009-session-message-and-history-key.md) | The history key comes from one EIP-4361 message bound to the wallet, the site and the chain | Accepted |
 | [0010](0010-maximum-fee-and-cancellation-from-escrow.md) | Every paying call names the most it agrees to pay, and a cancellation is paid from the escrow (cross-repo; supersedes the update section in ADR-0004) | Accepted |
 | [0011](0011-answer-ratings-by-keyed-id.md) | Answer ratings are stored under an id only the session key holder can compute | Accepted |
-| [0012](0012-which-fees-come-back.md) | A prompt's or regeneration's fee is held by the escrow and can come back; a branch, rename or delete fee is paid to the treasury (cross-repo) | Accepted |
+| [0012](0012-which-fees-come-back.md) | A prompt's or regeneration's fee is held by the escrow and can come back; a branch, rename or delete fee is paid to the treasury (cross-repo) | Accepted; decision 3 built 2026-12-03 |
 
 > ADR-0004 records a `sense-ai-subgraph` decision here because it is the indexing guarantee
 > ADR-0003 depends on and the work landed alongside this dApp work. If the subgraph repo later
