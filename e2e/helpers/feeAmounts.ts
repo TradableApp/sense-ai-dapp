@@ -1,5 +1,6 @@
 /**
- * The chain-free part of the fee assertions: what the specs derive an expected amount from.
+ * The part of the fee assertions that reads no chain: what the specs derive an expected amount
+ * from, and how long they poll a reading for it (`CHAIN_READ_SETTLE_MS`).
  * Every fee itself is read from the escrow in the spec (`getEscrowFees` in `./hardhat`), never
  * written down here, because the owner can change any of them and the governance spec does.
  */

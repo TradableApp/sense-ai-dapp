@@ -4,6 +4,7 @@ import { ESCROW_ADDRESS, fundAndActivatePlan, TOKEN_ADDRESS } from '../helpers/c
 import { cancellationCharge, CHAIN_READ_SETTLE_MS, zeroFees } from '../helpers/feeAmounts';
 import { getPromptRequests, waitForGraph } from '../helpers/graph';
 import {
+	type EscrowEntry,
 	getAllowance,
 	getEscrowEntry,
 	getEscrowFees,
@@ -114,14 +115,19 @@ test.describe('Cancel — pending prompt + concurrency (T-CANCEL)', () => {
 
 		// The entry (keyed by the answer id) held exactly promptFee and is settled as REFUNDED, the
 		// state cancelPrompt leaves it in.
+		// The amount is asserted on the same reading that showed the status, so a second read from
+		// a backend a block behind cannot undo it.
+		let entry: EscrowEntry | undefined;
 		await expect
-			.poll(async () => (await getEscrowEntry(ESCROW_ADDRESS, cancelled.id)).status, {
-				timeout: CHAIN_READ_SETTLE_MS,
-			})
+			.poll(
+				async () => {
+					entry = await getEscrowEntry(ESCROW_ADDRESS, cancelled.id);
+					return entry.status;
+				},
+				{ timeout: CHAIN_READ_SETTLE_MS },
+			)
 			.toBe('REFUNDED');
-		const entry = await getEscrowEntry(ESCROW_ADDRESS, cancelled.id);
-		expect(entry.amount).toBe(promptFee);
-		expect(entry.status).toBe('REFUNDED');
+		expect(entry?.amount).toBe(promptFee);
 
 		// (balanceBefore - promptFee) + (promptFee - feeCharged) = balanceBefore - feeCharged.
 		await expect

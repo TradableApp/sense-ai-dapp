@@ -337,11 +337,9 @@ test.describe('Multi-device sync & wallet isolation (T-MULTI)', () => {
 			new RegExp(`you have [\\d.]+ ${feeToken().symbol}`, 'i'),
 		);
 		await expect(balanceHint).toBeVisible({ timeout: 15_000 });
-		expect(
-			Math.abs(parseTokenAmount((await balanceHint.textContent()) ?? '') - onChainTokens),
-		).toBeLessThan(1);
 		// The hint writes the balance with toFixed(BALANCE_HINT_PLACES): it is the chain's balance
-		// at that precision, not merely within a token of it. Polled, as T-PLAN-04 does.
+		// at that precision, which is a tighter bound than within a token of it. Polled, as
+		// T-PLAN-04 does, so a hint not yet refreshed is read again.
 		await expect
 			.poll(
 				async () =>

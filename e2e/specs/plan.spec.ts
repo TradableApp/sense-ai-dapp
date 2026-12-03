@@ -92,7 +92,7 @@ test.describe('Spending plan management (T-PLAN)', () => {
 						expectedTokens,
 						BALANCE_SHOWN_PLACES,
 					),
-				{ timeout: 15_000 },
+				{ timeout: CHAIN_READ_SETTLE_MS },
 			)
 			.toBe(true);
 	});
