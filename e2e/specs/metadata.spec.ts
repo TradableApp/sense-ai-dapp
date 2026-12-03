@@ -2,6 +2,7 @@ import { expect, test } from '../fixtures';
 import { LIVE_STACK } from '../helpers/chain';
 import { ESCROW_ADDRESS, fundAndActivatePlan, TOKEN_ADDRESS } from '../helpers/contracts';
 import { getConversation, getConversations, waitForGraph } from '../helpers/graph';
+import { getEscrowFees, getFeeTokenBalance, getSpendingLimit } from '../helpers/hardhat';
 
 const SKIP_REASON =
 	'Skipped: requires Hardhat node + oracle + Graph node for the metadata round-trip (set E2E_LOCAL_SERVICES=1)';
@@ -44,6 +45,11 @@ test.describe('Metadata round-trip (T-META)', () => {
 		const before = await getConversation(convId);
 		expect(before).not.toBeNull(); // baseline must exist, else the CID-change check is vacuous
 		const baselineCid = before!.conversationMetadataCID;
+		// Read after the prompt is answered, so the only paid action between here and the check
+		// below is the rename.
+		const { metadataUpdateFee } = await getEscrowFees(ESCROW_ADDRESS);
+		const balanceBefore = await getFeeTokenBalance(TOKEN_ADDRESS, owner);
+		const spentBefore = (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount;
 
 		await freshHistoryPage.goto();
 		await freshHistoryPage.assertHasConversations();
@@ -55,6 +61,13 @@ test.describe('Metadata round-trip (T-META)', () => {
 			() => getConversation(convId),
 			c => c != null && c.conversationMetadataCID !== baselineCid,
 			{ label: 'ConversationMetadataUpdated indexed' },
+		);
+
+		// A rename pays metadataUpdateFee from the wallet straight to the treasury, nothing
+		// escrowed: wallet balanceBefore - metadataUpdateFee, plan spentBefore + metadataUpdateFee.
+		expect(await getFeeTokenBalance(TOKEN_ADDRESS, owner)).toBe(balanceBefore - metadataUpdateFee);
+		expect((await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount).toBe(
+			spentBefore + metadataUpdateFee,
 		);
 
 		// dApp: leave and re-enter History (re-mount → re-sync from remote). The new title persists
@@ -89,6 +102,11 @@ test.describe('Metadata round-trip (T-META)', () => {
 		const before = await getConversation(convId);
 		expect(before).not.toBeNull(); // baseline must exist, else the CID-change check is vacuous
 		const baselineCid = before!.conversationMetadataCID;
+		// Read after the prompt is answered, so the only paid action between here and the check
+		// below is the delete.
+		const { metadataUpdateFee } = await getEscrowFees(ESCROW_ADDRESS);
+		const balanceBefore = await getFeeTokenBalance(TOKEN_ADDRESS, owner);
+		const spentBefore = (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount;
 
 		await freshHistoryPage.goto();
 		await freshHistoryPage.assertConversationCount(1);
@@ -101,6 +119,14 @@ test.describe('Metadata round-trip (T-META)', () => {
 			() => getConversation(convId),
 			c => c != null && c.conversationMetadataCID !== baselineCid,
 			{ label: 'delete metadata update indexed' },
+		);
+
+		// A delete is a metadata update: metadataUpdateFee from the wallet straight to the
+		// treasury, nothing escrowed. Wallet balanceBefore - metadataUpdateFee, plan
+		// spentBefore + metadataUpdateFee.
+		expect(await getFeeTokenBalance(TOKEN_ADDRESS, owner)).toBe(balanceBefore - metadataUpdateFee);
+		expect((await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount).toBe(
+			spentBefore + metadataUpdateFee,
 		);
 
 		// dApp: leave and re-enter History (re-mount → re-sync from remote). It STAYS deleted — the

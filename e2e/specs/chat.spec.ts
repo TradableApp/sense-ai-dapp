@@ -2,7 +2,13 @@ import { expect, test } from '../fixtures';
 import { BUDGET } from '../helpers/budgets';
 import { LIVE_STACK } from '../helpers/chain';
 import { ESCROW_ADDRESS, fundAndActivatePlan, TOKEN_ADDRESS } from '../helpers/contracts';
-import { getFeeTokenBalance } from '../helpers/hardhat';
+import { getPromptRequests, waitForGraph } from '../helpers/graph';
+import {
+	getEscrowEntry,
+	getEscrowFees,
+	getFeeTokenBalance,
+	getSpendingLimit,
+} from '../helpers/hardhat';
 
 const SKIP_REASON =
 	'Skipped: requires Hardhat node + oracle + Graph node (set E2E_LOCAL_SERVICES=1)';
@@ -110,17 +116,40 @@ test.describe('Chat — submission and response (T-CHAT-TX)', () => {
 		await expect(freshChatPage.regenerateButton).toBeVisible({ timeout: 5_000 });
 	});
 
-	test('T-CHAT-11: Escrow balance decreases after query', async ({
+	// Only the user's own figures are read (their balance, their plan, the escrow entry for their
+	// answer): the treasury is shared on testnet and also takes other tests' late answers here.
+	test('T-CHAT-11: an answered prompt costs the wallet exactly the prompt fee', async ({
 		freshChatPage,
 		freshUserAccount,
 	}) => {
-		const balanceBefore = await getFeeTokenBalance(TOKEN_ADDRESS, freshUserAccount.address);
+		const owner = freshUserAccount.address;
+		const { promptFee } = await getEscrowFees(ESCROW_ADDRESS);
+		const balanceBefore = await getFeeTokenBalance(TOKEN_ADDRESS, owner);
+		const spentBefore = (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount;
 
 		await freshChatPage.goto();
 		await freshChatPage.sendPromptAndWaitForResponse('Test balance deduction');
 
-		const balanceAfter = await getFeeTokenBalance(TOKEN_ADDRESS, freshUserAccount.address);
-		expect(balanceAfter).toBeLessThanOrEqual(balanceBefore);
+		// The answer is final on chain once it is indexed as answered.
+		const [answered] = await waitForGraph(
+			() => getPromptRequests(owner),
+			reqs => reqs.length === 1 && reqs[0].isAnswered,
+			{ label: 'answered PromptRequest' },
+		);
+
+		// The prompt escrowed promptFee from the wallet and the answer paid it on to the treasury
+		// from the escrow, so the wallet ends at exactly balanceBefore - promptFee.
+		expect(await getFeeTokenBalance(TOKEN_ADDRESS, owner)).toBe(balanceBefore - promptFee);
+		// The plan was charged the prompt and nothing gave it back: spentBefore + promptFee.
+		expect((await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount).toBe(
+			spentBefore + promptFee,
+		);
+		// The escrow entry (keyed by the answer id) held exactly promptFee for this wallet and was
+		// settled by the answer.
+		const entry = await getEscrowEntry(ESCROW_ADDRESS, answered.id);
+		expect(entry.user.toLowerCase()).toBe(owner.toLowerCase());
+		expect(entry.amount).toBe(promptFee);
+		expect(entry.status).toBe('COMPLETE');
 	});
 
 	test('T-CHAT-12: Multiple prompts in same conversation', async ({ freshChatPage }) => {

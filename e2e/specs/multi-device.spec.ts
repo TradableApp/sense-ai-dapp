@@ -4,6 +4,7 @@ import { expect, test } from '../fixtures';
 import { LIVE_STACK } from '../helpers/chain';
 import { ESCROW_ADDRESS, fundAndActivatePlan, TOKEN_ADDRESS } from '../helpers/contracts';
 import { createWalletContext, openDevice, parseTokenAmount } from '../helpers/devices';
+import { amountBeforeSymbol, shownAtPrecision, tokensFromBaseUnits } from '../helpers/feeAmounts';
 import { feeToken } from '../helpers/feeToken';
 import { freshAccountPool } from '../helpers/fresh-account';
 import {
@@ -12,7 +13,13 @@ import {
 	getPromptRequests,
 	waitForGraph,
 } from '../helpers/graph';
-import { fundFeeToken, getFeeTokenBalance } from '../helpers/hardhat';
+import {
+	fundFeeToken,
+	getEscrowFees,
+	getFeeTokenBalance,
+	getFeeTokenDecimals,
+	getSpendingLimit,
+} from '../helpers/hardhat';
 import { AuthPage } from '../pages/AuthPage';
 import { ChatPage } from '../pages/ChatPage';
 import { HistoryPage } from '../pages/HistoryPage';
@@ -26,6 +33,10 @@ declare global {
 }
 
 const FAUCET_CREDIT = 10n ** 18n * 50n; // +50 of the fee token
+// Places the dashboard keeps for the plan's spent amount: Intl.NumberFormat's default maximum.
+const SPENT_SHOWN_PLACES = 3;
+// Places the plan dialog's "You have <X>" hint writes the balance with (toFixed(2)).
+const BALANCE_HINT_PLACES = 2;
 const SKIP_REASON =
 	'Skipped: requires Hardhat node + oracle + Graph node for the answer round-trip (set E2E_LOCAL_SERVICES=1)';
 
@@ -238,6 +249,10 @@ test.describe('Multi-device sync & wallet isolation (T-MULTI)', () => {
 	}) => {
 		const account = await accounts.claim();
 		await fundAndActivatePlan(account.address); // funds + authorises PLAN_ALLOWANCE (100 tokens)
+		const { promptFee } = await getEscrowFees(ESCROW_ADDRESS);
+		const decimals = await getFeeTokenDecimals(TOKEN_ADDRESS);
+		const balanceBefore = await getFeeTokenBalance(TOKEN_ADDRESS, account.address);
+		const spentBefore = (await getSpendingLimit(ESCROW_ADDRESS, account.address)).spentAmount;
 
 		// Device A spends from the shared on-chain balance/allowance by sending a prompt.
 		const deviceA = await openDevice(browser, account, openContexts);
@@ -254,8 +269,15 @@ test.describe('Multi-device sync & wallet isolation (T-MULTI)', () => {
 		// The wallet is then credited more tokens (e.g. via the faucet/treasury).
 		await fundFeeToken(TOKEN_ADDRESS, account.address, FAUCET_CREDIT);
 
-		// The single on-chain balance now reflects BOTH the spend and the credit.
-		const onChainTokens = Number(await getFeeTokenBalance(TOKEN_ADDRESS, account.address)) / 1e18;
+		// The single on-chain balance now reflects BOTH the spend and the credit: one answered prompt
+		// (promptFee out, escrowed then paid on from the escrow) and one credit in, so
+		// balanceBefore - promptFee + FAUCET_CREDIT.
+		const onChainBalance = await getFeeTokenBalance(TOKEN_ADDRESS, account.address);
+		expect(onChainBalance).toBe(balanceBefore - promptFee + FAUCET_CREDIT);
+		const onChainTokens = Number(onChainBalance) / 1e18;
+		// The plan was charged that one prompt: spentBefore + promptFee.
+		const spentAfter = (await getSpendingLimit(ESCROW_ADDRESS, account.address)).spentAmount;
+		expect(spentAfter).toBe(spentBefore + promptFee);
 
 		// A fresh device B reads the SAME shared state.
 		const deviceB = await openDevice(browser, account, openContexts);
@@ -266,6 +288,18 @@ test.describe('Multi-device sync & wallet isolation (T-MULTI)', () => {
 		expect(
 			parseTokenAmount((await deviceB.dashboard.spentValue.textContent()) ?? ''),
 		).toBeGreaterThan(0);
+		// The card shows spentAmount through Intl.NumberFormat, which keeps at most
+		// SPENT_SHOWN_PLACES places: the amount shown is the chain's spentAfter at that precision.
+		expect(
+			shownAtPrecision(
+				amountBeforeSymbol(
+					(await deviceB.dashboard.spentValue.textContent()) ?? '',
+					feeToken().symbol,
+				),
+				tokensFromBaseUnits(spentAfter, decimals),
+				SPENT_SHOWN_PLACES,
+			),
+		).toBe(true);
 
 		// And B sees the credited wallet balance. The balance is surfaced in the plan modal's
 		// insufficient-balance hint ("You have <X> <symbol> …"), which appears once the requested limit
@@ -281,6 +315,15 @@ test.describe('Multi-device sync & wallet isolation (T-MULTI)', () => {
 		expect(
 			Math.abs(parseTokenAmount((await balanceHint.textContent()) ?? '') - onChainTokens),
 		).toBeLessThan(1);
+		// The hint writes the balance with toFixed(BALANCE_HINT_PLACES): it is the chain's balance
+		// at that precision, not merely within a token of it.
+		expect(
+			shownAtPrecision(
+				amountBeforeSymbol((await balanceHint.textContent()) ?? '', feeToken().symbol),
+				tokensFromBaseUnits(onChainBalance, decimals),
+				BALANCE_HINT_PLACES,
+			),
+		).toBe(true);
 	});
 
 	test('T-MULTI-07: switching wallets on the same device shows no data from the previous wallet', async ({

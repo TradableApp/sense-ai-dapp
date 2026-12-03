@@ -14,7 +14,12 @@ import {
 	getRegenerationRequests,
 	waitForGraph,
 } from '../helpers/graph';
-import { getPromptFee, getSpendingLimit } from '../helpers/hardhat';
+import {
+	getEscrowFees,
+	getFeeTokenBalance,
+	getPromptFee,
+	getSpendingLimit,
+} from '../helpers/hardhat';
 
 const SKIP_REASON =
 	'Skipped: requires Hardhat node + oracle + Graph node for multi-turn conversations (set E2E_LOCAL_SERVICES=1)';
@@ -107,6 +112,11 @@ test.describe('Branching (T-BRANCH)', () => {
 		freshHistoryPage,
 		freshUserAccount,
 	}) => {
+		const owner = freshUserAccount.address;
+		const { promptFee, branchFee } = await getEscrowFees(ESCROW_ADDRESS);
+		const balanceBefore = await getFeeTokenBalance(TOKEN_ADDRESS, owner);
+		const spentBefore = (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount;
+
 		await freshChatPage.goto();
 		await freshChatPage.sendPromptAndWaitForResponse('Pre-branch message');
 		await freshChatPage.branchInNewChat();
@@ -116,6 +126,17 @@ test.describe('Branching (T-BRANCH)', () => {
 			() => getConversations(freshUserAccount.address),
 			convs => convs.length === 2,
 			{ label: 'branched conversation indexed' },
+		);
+
+		// Two paid actions, each counted once: the prompt escrowed promptFee (paid on to the
+		// treasury by its answer, from the escrow) and the branch paid branchFee from the wallet
+		// straight to the treasury. Wallet: balanceBefore - promptFee - branchFee.
+		expect(await getFeeTokenBalance(TOKEN_ADDRESS, owner)).toBe(
+			balanceBefore - promptFee - branchFee,
+		);
+		// Both are charged to the plan and neither is given back: spentBefore + promptFee + branchFee.
+		expect((await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount).toBe(
+			spentBefore + promptFee + branchFee,
 		);
 
 		// dApp: after a /history mount syncs it, both the original + the branch are listed.
@@ -275,6 +296,7 @@ test.describe('Branching (T-BRANCH)', () => {
 		expect(branch.branchedFrom!.id).toBe(originalConv.id);
 
 		const spendBefore = (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount;
+		const balanceBeforeRegen = await getFeeTokenBalance(TOKEN_ADDRESS, owner);
 		const promptFee = await getPromptFee(ESCROW_ADDRESS);
 
 		// dApp: the inherited answer becomes version 2 of 2 inside the branch and hydrates.
@@ -319,6 +341,9 @@ test.describe('Branching (T-BRANCH)', () => {
 		);
 		const spendAfter = (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount;
 		expect(spendAfter - spendBefore).toBe(promptFee);
+		// The regeneration escrowed promptFee from the wallet and its answer paid it on from the
+		// escrow, so the wallet is at balanceBeforeRegen - promptFee.
+		expect(await getFeeTokenBalance(TOKEN_ADDRESS, owner)).toBe(balanceBeforeRegen - promptFee);
 
 		// A second device: a pristine browser context (empty IndexedDB) on the same wallet. Nothing
 		// the first device wrote locally exists here, so what it shows is rebuilt from the subgraph

@@ -1,10 +1,12 @@
 import { expect, test } from '../fixtures';
 import { advanceTime, LIVE_STACK } from '../helpers/chain';
 import { ESCROW_ADDRESS, fundAndActivatePlan, TOKEN_ADDRESS } from '../helpers/contracts';
+import { cancellationCharge } from '../helpers/feeAmounts';
 import { getPromptRequests, waitForGraph } from '../helpers/graph';
 import {
 	getAllowance,
 	getCancellationFee,
+	getEscrowEntry,
 	getFeeTokenBalance,
 	getPromptFee,
 	getSpendingLimit,
@@ -81,7 +83,7 @@ test.describe('Cancel — pending prompt + concurrency (T-CANCEL)', () => {
 		const owner = freshUserAccount.address;
 		const promptFee = await getPromptFee(ESCROW_ADDRESS);
 		const cancellationFee = await getCancellationFee(ESCROW_ADDRESS);
-		const feeCharged = cancellationFee < promptFee ? cancellationFee : promptFee;
+		const feeCharged = cancellationCharge(promptFee, cancellationFee);
 		const balanceBefore = await getFeeTokenBalance(TOKEN_ADDRESS, owner);
 		const spentBefore = (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount;
 
@@ -95,11 +97,18 @@ test.describe('Cancel — pending prompt + concurrency (T-CANCEL)', () => {
 
 		await advanceTime(CANCELLATION_TIMEOUT_S + 1);
 		await freshChatPage.cancelButton.click();
-		await waitForGraph(
+		const requests = await waitForGraph(
 			() => getPromptRequests(owner),
 			reqs => reqs.some(r => r.isCancelled),
 			{ label: 'PromptRequest.isCancelled' },
 		);
+		const cancelled = requests.find(r => r.isCancelled)!;
+
+		// The entry (keyed by the answer id) held exactly promptFee and is settled as REFUNDED, the
+		// state cancelPrompt leaves it in.
+		const entry = await getEscrowEntry(ESCROW_ADDRESS, cancelled.id);
+		expect(entry.amount).toBe(promptFee);
+		expect(entry.status).toBe('REFUNDED');
 
 		// (balanceBefore - promptFee) + (promptFee - feeCharged) = balanceBefore - feeCharged.
 		expect(await getFeeTokenBalance(TOKEN_ADDRESS, owner)).toBe(balanceBefore - feeCharged);
