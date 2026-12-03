@@ -64,6 +64,7 @@ src/lib/graph/generated.ts
 # Local agent orchestration
 .tmux-devfleet/
 .dmux/
+.dmux-status.md
 .dmux-hooks/
 .dmux-session/
 

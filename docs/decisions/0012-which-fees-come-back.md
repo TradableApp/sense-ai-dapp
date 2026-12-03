@@ -1,6 +1,7 @@
 # 12. A prompt's fee is held by the escrow and can come back; a branch, rename or delete fee is paid to the treasury
 
-**Status:** Accepted
+**Status:** Accepted. Decision 3 is built in the oracle (2026-12-03): see "Update, 2026-12-03"
+below, which replaces what decision 3 says is still to be built.
 **Applies to:** cross-repo (`tokenized-ai-agent`'s `EVMAIAgentEscrow` and oracle, `sense-ai-dapp`,
 operations)
 **Date:** 2026-11-30
@@ -57,3 +58,24 @@ was not done, and the contracts offer no way back.
   not for a fee token with market value.
 - **Follow-up:** the upgrade changes the escrow's storage and its events, so the subgraph and the
   dApp's refund and stuck-request reads change with it. It gets its own decision record.
+
+## Update, 2026-12-03
+
+Decision 3 described the oracle as it was on the date above and what was to be built. It is
+built (`tokenized-ai-agent`: `oracle/src/droppedRequestAlert.js`,
+`oracle/scripts/rerun-dropped-request.js`; the procedure is section 10 of its
+`docs/BASE_TESTNET_DEPLOY_RUNBOOK.md`):
+
+- Every branch, rename or delete the oracle gives up on is logged and raises one alert that
+  names the kind, the transaction, the log index, the conversation and a reason category, a
+  payload it cannot read included. Alerts for unreadable payloads are bounded per hour, with
+  the rest listed in one hourly digest. No alert carries error text, a payload or a key.
+- An operator can have the oracle read that event again, by its transaction and log index. The
+  oracle reads the event from the chain itself and does not repeat an action its records or the
+  chain show as done.
+- An event the oracle never reads still raises no alert of its own. When the oracle cannot read
+  its stored cursor, its alert says that branches, renames and deletes may have been missed and
+  that no timeout refunds them.
+
+Decisions 1, 2 and 4 stand as written. The operator still refunds by hand a fee whose action
+cannot be done.
