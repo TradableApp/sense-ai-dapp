@@ -2,6 +2,7 @@ import { expect, test } from '../fixtures';
 import { BUDGET } from '../helpers/budgets';
 import { LIVE_STACK } from '../helpers/chain';
 import { ESCROW_ADDRESS, fundAndActivatePlan, TOKEN_ADDRESS } from '../helpers/contracts';
+import { CHAIN_READ_SETTLE_MS, zeroFees } from '../helpers/feeAmounts';
 import { getPromptRequests, waitForGraph } from '../helpers/graph';
 import {
 	getEscrowEntry,
@@ -124,6 +125,8 @@ test.describe('Chat — submission and response (T-CHAT-TX)', () => {
 	}) => {
 		const owner = freshUserAccount.address;
 		const { promptFee } = await getEscrowFees(ESCROW_ADDRESS);
+		// With a fee of zero, charged and not charged give the same balance.
+		expect(zeroFees({ promptFee }), 'fees this check derives from, at zero').toEqual([]);
 		const balanceBefore = await getFeeTokenBalance(TOKEN_ADDRESS, owner);
 		const spentBefore = (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount;
 
@@ -137,15 +140,26 @@ test.describe('Chat — submission and response (T-CHAT-TX)', () => {
 			{ label: 'answered PromptRequest' },
 		);
 
+		// Each reading below is polled for its exact value: a public node can answer from a block
+		// behind the one it just confirmed.
 		// The prompt escrowed promptFee from the wallet and the answer paid it on to the treasury
 		// from the escrow, so the wallet ends at exactly balanceBefore - promptFee.
-		expect(await getFeeTokenBalance(TOKEN_ADDRESS, owner)).toBe(balanceBefore - promptFee);
+		await expect
+			.poll(() => getFeeTokenBalance(TOKEN_ADDRESS, owner), { timeout: CHAIN_READ_SETTLE_MS })
+			.toBe(balanceBefore - promptFee);
 		// The plan was charged the prompt and nothing gave it back: spentBefore + promptFee.
-		expect((await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount).toBe(
-			spentBefore + promptFee,
-		);
+		await expect
+			.poll(async () => (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount, {
+				timeout: CHAIN_READ_SETTLE_MS,
+			})
+			.toBe(spentBefore + promptFee);
 		// The escrow entry (keyed by the answer id) held exactly promptFee for this wallet and was
 		// settled by the answer.
+		await expect
+			.poll(async () => (await getEscrowEntry(ESCROW_ADDRESS, answered.id)).status, {
+				timeout: CHAIN_READ_SETTLE_MS,
+			})
+			.toBe('COMPLETE');
 		const entry = await getEscrowEntry(ESCROW_ADDRESS, answered.id);
 		expect(entry.user.toLowerCase()).toBe(owner.toLowerCase());
 		expect(entry.amount).toBe(promptFee);

@@ -1,7 +1,12 @@
 import { expect, test } from '../fixtures';
 import { CHAIN, LIVE_STACK } from '../helpers/chain';
 import { ESCROW_ADDRESS, feeTokenUnits, PLAN_ALLOWANCE, TOKEN_ADDRESS } from '../helpers/contracts';
-import { amountBeforeSymbol, shownAtPrecision, tokensFromBaseUnits } from '../helpers/feeAmounts';
+import {
+	amountBeforeSymbol,
+	CHAIN_READ_SETTLE_MS,
+	shownAtPrecision,
+	tokensFromBaseUnits,
+} from '../helpers/feeAmounts';
 import { feeToken } from '../helpers/feeToken';
 import {
 	activatePlan,
@@ -143,9 +148,15 @@ test.describe('Spending plan management (T-PLAN)', () => {
 		await freshPlanModal.fillAndSubmit(10, 30);
 		await freshPlanModal.waitForTxCompletion();
 
+		// The approval is the limit entered (10 tokens), not the wallet's balance or the maximum.
+		// Polled for that exact value: a public node can answer from a block behind the last one.
+		await expect
+			.poll(() => getAllowance(TOKEN_ADDRESS, freshUserAccount.address, ESCROW_ADDRESS), {
+				timeout: CHAIN_READ_SETTLE_MS,
+			})
+			.toBe(feeTokenUnits(10));
 		const allowance = await getAllowance(TOKEN_ADDRESS, freshUserAccount.address, ESCROW_ADDRESS);
 		expect(allowance).toBeGreaterThan(0n);
-		// The approval is the limit entered (10 tokens), not the wallet's balance or the maximum.
 		expect(allowance).toBe(feeTokenUnits(10));
 	});
 
@@ -172,6 +183,13 @@ test.describe('Spending plan management (T-PLAN)', () => {
 		await freshPlanModal.fillAndSubmit(10, 30);
 		await freshPlanModal.waitForTxCompletion();
 
+		// The approval is polled for the 10-token limit entered above before anything is read, so
+		// the readings below are not taken from a block behind the plan's transactions.
+		await expect
+			.poll(() => getAllowance(TOKEN_ADDRESS, freshUserAccount.address, ESCROW_ADDRESS), {
+				timeout: CHAIN_READ_SETTLE_MS,
+			})
+			.toBe(feeTokenUnits(10));
 		const balanceBeforeCancel = await getFeeTokenBalance(TOKEN_ADDRESS, freshUserAccount.address);
 		// The plan left an approval for the escrow, so the revoke has a second step to take.
 		const approval = await getAllowance(TOKEN_ADDRESS, freshUserAccount.address, ESCROW_ADDRESS);

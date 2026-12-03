@@ -1,6 +1,7 @@
 import { expect, test } from '../fixtures';
 import { LIVE_STACK } from '../helpers/chain';
 import { ESCROW_ADDRESS, fundAndActivatePlan, TOKEN_ADDRESS } from '../helpers/contracts';
+import { CHAIN_READ_SETTLE_MS, zeroFees } from '../helpers/feeAmounts';
 import { getConversation, getConversations, waitForGraph } from '../helpers/graph';
 import { getEscrowFees, getFeeTokenBalance, getSpendingLimit } from '../helpers/hardhat';
 
@@ -48,6 +49,8 @@ test.describe('Metadata round-trip (T-META)', () => {
 		// Read after the prompt is answered, so the only paid action between here and the check
 		// below is the rename.
 		const { metadataUpdateFee } = await getEscrowFees(ESCROW_ADDRESS);
+		// With a fee of zero, charged and not charged give the same balance.
+		expect(zeroFees({ metadataUpdateFee }), 'fees this check derives from, at zero').toEqual([]);
 		const balanceBefore = await getFeeTokenBalance(TOKEN_ADDRESS, owner);
 		const spentBefore = (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount;
 
@@ -65,10 +68,15 @@ test.describe('Metadata round-trip (T-META)', () => {
 
 		// A rename pays metadataUpdateFee from the wallet straight to the treasury, nothing
 		// escrowed: wallet balanceBefore - metadataUpdateFee, plan spentBefore + metadataUpdateFee.
-		expect(await getFeeTokenBalance(TOKEN_ADDRESS, owner)).toBe(balanceBefore - metadataUpdateFee);
-		expect((await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount).toBe(
-			spentBefore + metadataUpdateFee,
-		);
+		// Polled for the exact values: a public node can answer from a block behind the last one.
+		await expect
+			.poll(() => getFeeTokenBalance(TOKEN_ADDRESS, owner), { timeout: CHAIN_READ_SETTLE_MS })
+			.toBe(balanceBefore - metadataUpdateFee);
+		await expect
+			.poll(async () => (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount, {
+				timeout: CHAIN_READ_SETTLE_MS,
+			})
+			.toBe(spentBefore + metadataUpdateFee);
 
 		// dApp: leave and re-enter History (re-mount → re-sync from remote). The new title persists
 		// — it isn't just the optimistic local edit.
@@ -105,6 +113,8 @@ test.describe('Metadata round-trip (T-META)', () => {
 		// Read after the prompt is answered, so the only paid action between here and the check
 		// below is the delete.
 		const { metadataUpdateFee } = await getEscrowFees(ESCROW_ADDRESS);
+		// With a fee of zero, charged and not charged give the same balance.
+		expect(zeroFees({ metadataUpdateFee }), 'fees this check derives from, at zero').toEqual([]);
 		const balanceBefore = await getFeeTokenBalance(TOKEN_ADDRESS, owner);
 		const spentBefore = (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount;
 
@@ -124,10 +134,15 @@ test.describe('Metadata round-trip (T-META)', () => {
 		// A delete is a metadata update: metadataUpdateFee from the wallet straight to the
 		// treasury, nothing escrowed. Wallet balanceBefore - metadataUpdateFee, plan
 		// spentBefore + metadataUpdateFee.
-		expect(await getFeeTokenBalance(TOKEN_ADDRESS, owner)).toBe(balanceBefore - metadataUpdateFee);
-		expect((await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount).toBe(
-			spentBefore + metadataUpdateFee,
-		);
+		// Polled for the exact values: a public node can answer from a block behind the last one.
+		await expect
+			.poll(() => getFeeTokenBalance(TOKEN_ADDRESS, owner), { timeout: CHAIN_READ_SETTLE_MS })
+			.toBe(balanceBefore - metadataUpdateFee);
+		await expect
+			.poll(async () => (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount, {
+				timeout: CHAIN_READ_SETTLE_MS,
+			})
+			.toBe(spentBefore + metadataUpdateFee);
 
 		// dApp: leave and re-enter History (re-mount → re-sync from remote). It STAYS deleted — the
 		// dApp decrypts the new metadata's isDeleted flag and keeps it hidden, rather than re-adding

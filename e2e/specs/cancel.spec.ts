@@ -1,14 +1,13 @@
 import { expect, test } from '../fixtures';
 import { advanceTime, LIVE_STACK } from '../helpers/chain';
 import { ESCROW_ADDRESS, fundAndActivatePlan, TOKEN_ADDRESS } from '../helpers/contracts';
-import { cancellationCharge } from '../helpers/feeAmounts';
+import { cancellationCharge, CHAIN_READ_SETTLE_MS, zeroFees } from '../helpers/feeAmounts';
 import { getPromptRequests, waitForGraph } from '../helpers/graph';
 import {
 	getAllowance,
-	getCancellationFee,
 	getEscrowEntry,
+	getEscrowFees,
 	getFeeTokenBalance,
-	getPromptFee,
 	getSpendingLimit,
 } from '../helpers/hardhat';
 
@@ -81,8 +80,13 @@ test.describe('Cancel — pending prompt + concurrency (T-CANCEL)', () => {
 		freshUserAccount,
 	}) => {
 		const owner = freshUserAccount.address;
-		const promptFee = await getPromptFee(ESCROW_ADDRESS);
-		const cancellationFee = await getCancellationFee(ESCROW_ADDRESS);
+		const { promptFee, cancellationFee } = await getEscrowFees(ESCROW_ADDRESS);
+		// With either fee at zero the split below cannot tell a correct cancel from one that kept
+		// nothing (or returned nothing).
+		expect(
+			zeroFees({ promptFee, cancellationFee }),
+			'fees this check derives from, at zero',
+		).toEqual([]);
 		const feeCharged = cancellationCharge(promptFee, cancellationFee);
 		const balanceBefore = await getFeeTokenBalance(TOKEN_ADDRESS, owner);
 		const spentBefore = (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount;
@@ -91,8 +95,12 @@ test.describe('Cancel — pending prompt + concurrency (T-CANCEL)', () => {
 		await freshChatPage.sendDelayedPrompt('Hold this one, then give it back', HOLD_MS);
 		await expect(freshChatPage.cancelButton).toBeVisible({ timeout: 30_000 });
 
+		// Readings that must have changed are polled for their exact value: a public node can
+		// answer from a block behind the one it just confirmed.
 		// The prompt's payment has left the wallet: balanceBefore - promptFee.
-		expect(await getFeeTokenBalance(TOKEN_ADDRESS, owner)).toBe(balanceBefore - promptFee);
+		await expect
+			.poll(() => getFeeTokenBalance(TOKEN_ADDRESS, owner), { timeout: CHAIN_READ_SETTLE_MS })
+			.toBe(balanceBefore - promptFee);
 		const approvalWhilePending = await getAllowance(TOKEN_ADDRESS, owner, ESCROW_ADDRESS);
 
 		await advanceTime(CANCELLATION_TIMEOUT_S + 1);
@@ -106,18 +114,28 @@ test.describe('Cancel — pending prompt + concurrency (T-CANCEL)', () => {
 
 		// The entry (keyed by the answer id) held exactly promptFee and is settled as REFUNDED, the
 		// state cancelPrompt leaves it in.
+		await expect
+			.poll(async () => (await getEscrowEntry(ESCROW_ADDRESS, cancelled.id)).status, {
+				timeout: CHAIN_READ_SETTLE_MS,
+			})
+			.toBe('REFUNDED');
 		const entry = await getEscrowEntry(ESCROW_ADDRESS, cancelled.id);
 		expect(entry.amount).toBe(promptFee);
 		expect(entry.status).toBe('REFUNDED');
 
 		// (balanceBefore - promptFee) + (promptFee - feeCharged) = balanceBefore - feeCharged.
-		expect(await getFeeTokenBalance(TOKEN_ADDRESS, owner)).toBe(balanceBefore - feeCharged);
+		await expect
+			.poll(() => getFeeTokenBalance(TOKEN_ADDRESS, owner), { timeout: CHAIN_READ_SETTLE_MS })
+			.toBe(balanceBefore - feeCharged);
 		// The cancel moved tokens out of the escrow only, so the wallet's approval is untouched.
+		// Read once, not polled: a reading that must stay the same would pass on a stale block.
 		expect(await getAllowance(TOKEN_ADDRESS, owner, ESCROW_ADDRESS)).toBe(approvalWhilePending);
 		// The plan is charged what the cancel cost: spentBefore + promptFee - (promptFee - feeCharged).
-		expect((await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount).toBe(
-			spentBefore + feeCharged,
-		);
+		await expect
+			.poll(async () => (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount, {
+				timeout: CHAIN_READ_SETTLE_MS,
+			})
+			.toBe(spentBefore + feeCharged);
 	});
 
 	test('T-CANCEL-02: a second prompt cannot be submitted while one is pending', async ({

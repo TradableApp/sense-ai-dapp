@@ -3,6 +3,7 @@ import { REFUND_UNLOCK_MARGIN_MS } from '@/lib/refund';
 import { expect, test } from '../fixtures';
 import { LIVE_STACK } from '../helpers/chain';
 import { ESCROW_ADDRESS, fundAndActivatePlan, TOKEN_ADDRESS } from '../helpers/contracts';
+import { zeroFees } from '../helpers/feeAmounts';
 import { getPromptRequests, waitForGraph } from '../helpers/graph';
 import {
 	getEscrowEntry,
@@ -51,6 +52,8 @@ test.describe('Refunds — stuck-prompt refund (T-REFUND)', () => {
 	}) => {
 		const owner = freshUserAccount.address;
 		const { promptFee } = await getEscrowFees(ESCROW_ADDRESS);
+		// With a fee of zero, charged and not charged give the same balance.
+		expect(zeroFees({ promptFee }), 'fees this check derives from, at zero').toEqual([]);
 		const balanceBefore = await getFeeTokenBalance(TOKEN_ADDRESS, owner);
 		const spentBefore = (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount;
 		await freshChatPage.goto();
@@ -106,6 +109,8 @@ test.describe('Refunds — stuck-prompt refund (T-REFUND)', () => {
 	}) => {
 		const owner = freshUserAccount.address;
 		const { promptFee } = await getEscrowFees(ESCROW_ADDRESS);
+		// With a fee of zero, charged and not charged give the same balance.
+		expect(zeroFees({ promptFee }), 'fees this check derives from, at zero').toEqual([]);
 		const balanceBefore = await getFeeTokenBalance(TOKEN_ADDRESS, owner);
 		await freshChatPage.goto();
 
@@ -144,6 +149,8 @@ test.describe('Refunds — stuck-prompt refund (T-REFUND)', () => {
 	}) => {
 		const owner = freshUserAccount.address;
 		const { promptFee } = await getEscrowFees(ESCROW_ADDRESS);
+		// With a fee of zero, charged and not charged give the same balance.
+		expect(zeroFees({ promptFee }), 'fees this check derives from, at zero').toEqual([]);
 		const balanceBefore = await getFeeTokenBalance(TOKEN_ADDRESS, owner);
 		const spentBefore = (await getSpendingLimit(ESCROW_ADDRESS, owner)).spentAmount;
 		await freshChatPage.goto();
