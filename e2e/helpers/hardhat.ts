@@ -517,8 +517,6 @@ const ESCROW_ABI = parseAbi([
 	'function transferOwnership(address newOwner)',
 	'function acceptOwnership()',
 	'function pendingOwner() view returns (address)',
-	'function promptFee() view returns (uint256)',
-	'function cancellationFee() view returns (uint256)',
 	'function treasury() view returns (address)',
 	'function owner() view returns (address)',
 	'function spendingLimits(address) view returns (uint256 allowance, uint256 spentAmount, uint256 expiresAt)',
@@ -605,20 +603,6 @@ export async function processRefund(
 	await sendFrom(userAddress, escrowAddress, data);
 }
 
-/** Read the current per-prompt fee (wei-scale) from the escrow. */
-export async function getPromptFee(escrowAddress: string): Promise<bigint> {
-	const data = encodeFunctionData({ abi: ESCROW_ABI, functionName: 'promptFee', args: [] });
-	const result = await callContract(escrowAddress, data);
-	return BigInt(result);
-}
-
-/** Read the current cancellation fee (wei-scale) from the escrow. */
-export async function getCancellationFee(escrowAddress: string): Promise<bigint> {
-	const data = encodeFunctionData({ abi: ESCROW_ABI, functionName: 'cancellationFee', args: [] });
-	const result = await callContract(escrowAddress, data);
-	return BigInt(result);
-}
-
 export interface EscrowFees {
 	promptFee: bigint;
 	cancellationFee: bigint;
@@ -626,6 +610,7 @@ export interface EscrowFees {
 	metadataUpdateFee: bigint;
 }
 
+/** One fee getter on the escrow, decoded with the ABI pinned to the synced one. */
 async function readEscrowFee(
 	escrowAddress: string,
 	functionName: 'promptFee' | 'cancellationFee' | 'branchFee' | 'metadataUpdateFee',
@@ -637,6 +622,16 @@ async function readEscrowFee(
 		functionName,
 		data: result as `0x${string}`,
 	});
+}
+
+/** Read the current per-prompt fee (wei-scale) from the escrow. */
+export async function getPromptFee(escrowAddress: string): Promise<bigint> {
+	return readEscrowFee(escrowAddress, 'promptFee');
+}
+
+/** Read the current cancellation fee (wei-scale) from the escrow. */
+export async function getCancellationFee(escrowAddress: string): Promise<bigint> {
+	return readEscrowFee(escrowAddress, 'cancellationFee');
 }
 
 /**

@@ -3,6 +3,7 @@ import { privateKeyToAccount } from 'viem/accounts';
 
 import { CHAIN } from './chain';
 import { type HardhatAccount } from './hardhat';
+import { E2E_LOCALE } from './locale';
 import { buildMockWalletScript } from '../fixtures/mock-wallet';
 import { AuthPage } from '../pages/AuthPage';
 import { ChatPage } from '../pages/ChatPage';
@@ -32,7 +33,9 @@ export async function createWalletContext(
 	account: HardhatAccount,
 	options: Parameters<Browser['newContext']>[0] = {},
 ): Promise<BrowserContext> {
-	const context = await browser.newContext(options);
+	// The config's locale is given here as well, so a context opened from `browser` reads amounts
+	// the same way as the fixture's page whatever the host's locale (a caller may still override).
+	const context = await browser.newContext({ locale: E2E_LOCALE, ...options });
 	if (CHAIN === 'testnet') {
 		// Reads, signatures AND transactions cross into Node — see testnet/bindings.ts.
 		await exposeSigningBindings(context, {

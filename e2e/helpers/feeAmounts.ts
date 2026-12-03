@@ -38,6 +38,17 @@ export function cancellationCharge(escrowed: bigint, cancellationFee: bigint): b
 	return cancellationFee < escrowed ? cancellationFee : escrowed;
 }
 
+/**
+ * The names of the fees given that are not above zero. A spec asserts this is empty right after
+ * reading the fees it derives amounts from: with a fee of zero, "charged correctly" and "not
+ * charged at all" give the same balance, and the exact check would prove nothing.
+ */
+export function zeroFees(fees: Readonly<Record<string, bigint>>): string[] {
+	return Object.entries(fees)
+		.filter(([, fee]) => fee <= 0n)
+		.map(([name]) => name);
+}
+
 /** An amount in base units as a number of whole tokens, for comparing with what a page shows. */
 export function tokensFromBaseUnits(amount: bigint, decimals: number): number {
 	return Number(formatUnits(amount, decimals));
@@ -56,6 +67,13 @@ export function amountBeforeSymbol(text: string, symbol: string): number {
 	const match = text.match(new RegExp(`(\\d[\\d,]*(?:\\.\\d+)?)\\s*${escapeRegExp(symbol)}\\b`));
 	return match ? Number(match[1].replace(/,/g, '')) : Number.NaN;
 }
+
+/**
+ * How long a spec polls a chain reading taken after a confirmed transaction for its exact value.
+ * A load-balanced public node can answer `latest` from a backend a block behind the receipt it
+ * has just served; the value polled for is the exact one, so the wait never loosens the check.
+ */
+export const CHAIN_READ_SETTLE_MS = 15_000;
 
 /** Room for binary floating point in a comparison that is otherwise exact. */
 const FLOAT_SLACK = 1e-9;

@@ -15,6 +15,7 @@ import {
 	escrowStatusName,
 	shownAtPrecision,
 	tokensFromBaseUnits,
+	zeroFees,
 } from './feeAmounts';
 import EscrowArtifact from '../../src/lib/abi/EVMAIAgentEscrow.json';
 
@@ -88,6 +89,23 @@ describe('amountBeforeSymbol', () => {
 		expect(amountBeforeSymbol('TKN', 'TKN')).toBeNaN();
 		expect(amountBeforeSymbol('105 TKNX', 'TKN')).toBeNaN();
 		expect(amountBeforeSymbol('', 'TKN')).toBeNaN();
+	});
+});
+
+describe('zeroFees', () => {
+	it('names every fee that is zero, in the order given', () => {
+		expect(zeroFees({ promptFee: 0n, branchFee: 5n, metadataUpdateFee: 0n })).toEqual([
+			'promptFee',
+			'metadataUpdateFee',
+		]);
+	});
+
+	it('is empty when every fee is above zero', () => {
+		expect(zeroFees({ promptFee: 1n, cancellationFee: 1n })).toEqual([]);
+	});
+
+	it('names a negative value too, which no fee can be', () => {
+		expect(zeroFees({ promptFee: -1n })).toEqual(['promptFee']);
 	});
 });
 
