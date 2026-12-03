@@ -49,16 +49,22 @@ const initialiseFirebase = () => {
 
 		// A debug token bypasses App Check entirely, so the decision is NOT left to an env var
 		// alone — see shouldUseAppCheckDebugToken for why a production build can never opt in.
-		if (
-			shouldUseAppCheckDebugToken({
-				dev: import.meta.env.DEV,
-				mode: import.meta.env.MODE,
-				debugFlag: import.meta.env.VITE_APP_DEBUG,
-				token: import.meta.env.VITE_APP_CHECK_DEBUG_TOKEN,
-			})
-		) {
-			(window as unknown as Record<string, unknown>).FIREBASE_APPCHECK_DEBUG_TOKEN =
-				import.meta.env.VITE_APP_CHECK_DEBUG_TOKEN;
+		// The setting is named only inside this block. Vite writes `false` for
+		// `import.meta.env.DEV` in every build, so a build drops the block and with it the token's
+		// value, whatever the mode's settings file holds: deciding not to use the token would
+		// still leave its value in the served file.
+		if (import.meta.env.DEV) {
+			const debugToken = import.meta.env.VITE_APP_CHECK_DEBUG_TOKEN;
+			if (
+				shouldUseAppCheckDebugToken({
+					dev: import.meta.env.DEV,
+					mode: import.meta.env.MODE,
+					debugFlag: import.meta.env.VITE_APP_DEBUG,
+					token: debugToken,
+				})
+			) {
+				(window as unknown as Record<string, unknown>).FIREBASE_APPCHECK_DEBUG_TOKEN = debugToken;
+			}
 		}
 
 		// Initialize App Check to protect backend resources — but only when there is a site key
