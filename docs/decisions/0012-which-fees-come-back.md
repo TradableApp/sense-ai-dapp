@@ -67,9 +67,10 @@ built (`tokenized-ai-agent`: `oracle/src/droppedRequestAlert.js`,
 `docs/BASE_TESTNET_DEPLOY_RUNBOOK.md`):
 
 - Every branch, rename or delete the oracle gives up on is logged and raises one alert that
-  names the kind, the transaction, the log index, the conversation and a reason category, a
-  payload it cannot read included. Alerts for unreadable payloads are bounded per hour, with
-  the rest listed in one hourly digest. No alert carries error text, a payload or a key.
+  names the kind, the transaction, the log index, the conversation and a reason category. That
+  now covers a payload the oracle cannot read. Alerts for unreadable payloads are bounded per
+  hour, and the rest are listed in one hourly digest. No alert carries error text, a payload
+  or a key.
 - An operator can have the oracle read that event again, by its transaction and log index. The
   oracle reads the event from the chain itself and does not repeat an action its records or the
   chain show as done.
