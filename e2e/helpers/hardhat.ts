@@ -13,6 +13,7 @@ import { mnemonicToAccount } from 'viem/accounts';
 // it skip serialization as a "graph-less context" while every other helper queries the
 // real graph. That is the self-disabling this module exists to prevent.
 import { CHAIN, rpc as chainRpc, sendFrom as chainSendFrom, getChainConfig } from './chain';
+import { ESCROW_FEE_READS_ABI, escrowStatusName, type EscrowStatusName } from './feeAmounts';
 import { GRAPH_URL } from './graph';
 
 const execFileAsync = promisify(execFile);
@@ -616,6 +617,81 @@ export async function getCancellationFee(escrowAddress: string): Promise<bigint>
 	const data = encodeFunctionData({ abi: ESCROW_ABI, functionName: 'cancellationFee', args: [] });
 	const result = await callContract(escrowAddress, data);
 	return BigInt(result);
+}
+
+export interface EscrowFees {
+	promptFee: bigint;
+	cancellationFee: bigint;
+	branchFee: bigint;
+	metadataUpdateFee: bigint;
+}
+
+async function readEscrowFee(
+	escrowAddress: string,
+	functionName: 'promptFee' | 'cancellationFee' | 'branchFee' | 'metadataUpdateFee',
+): Promise<bigint> {
+	const data = encodeFunctionData({ abi: ESCROW_FEE_READS_ABI, functionName });
+	const result = await callContract(escrowAddress, data);
+	return decodeFunctionResult({
+		abi: ESCROW_FEE_READS_ABI,
+		functionName,
+		data: result as `0x${string}`,
+	});
+}
+
+/**
+ * The four fees the escrow charges now (base units). A spec reads them just before the action
+ * it measures and derives every expected amount from them, so no fee is written into a test.
+ */
+export async function getEscrowFees(escrowAddress: string): Promise<EscrowFees> {
+	// One at a time: a public node is not sent a burst for four constant reads.
+	const promptFee = await readEscrowFee(escrowAddress, 'promptFee');
+	const cancellationFee = await readEscrowFee(escrowAddress, 'cancellationFee');
+	const branchFee = await readEscrowFee(escrowAddress, 'branchFee');
+	const metadataUpdateFee = await readEscrowFee(escrowAddress, 'metadataUpdateFee');
+	return { promptFee, cancellationFee, branchFee, metadataUpdateFee };
+}
+
+export interface EscrowEntry {
+	user: string;
+	amount: bigint;
+	createdAt: bigint;
+	status: EscrowStatusName;
+}
+
+/**
+ * The escrow's record of one payment, `escrows(id)`; the id is the answer's message id. It is
+ * kept per id, so on a shared chain it is the user's own figure, as the spending limit is.
+ */
+export async function getEscrowEntry(
+	escrowAddress: string,
+	escrowId: bigint | string,
+): Promise<EscrowEntry> {
+	const data = encodeFunctionData({
+		abi: ESCROW_FEE_READS_ABI,
+		functionName: 'escrows',
+		args: [BigInt(escrowId)],
+	});
+	const result = await callContract(escrowAddress, data);
+	const [user, amount, createdAt, status] = decodeFunctionResult({
+		abi: ESCROW_FEE_READS_ABI,
+		functionName: 'escrows',
+		data: result as `0x${string}`,
+	});
+	return { user, amount, createdAt, status: escrowStatusName(status) };
+}
+
+const DECIMALS_ABI = parseAbi(['function decimals() view returns (uint8)']);
+
+/** The fee token's decimals as the token reports them, for comparing amounts a page shows. */
+export async function getFeeTokenDecimals(tokenAddress: string): Promise<number> {
+	const data = encodeFunctionData({ abi: DECIMALS_ABI, functionName: 'decimals' });
+	const result = await callContract(tokenAddress, data);
+	return decodeFunctionResult({
+		abi: DECIMALS_ABI,
+		functionName: 'decimals',
+		data: result as `0x${string}`,
+	});
 }
 
 /**
