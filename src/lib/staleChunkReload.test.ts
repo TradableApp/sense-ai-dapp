@@ -3,15 +3,20 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	handlePreloadError,
 	installStaleChunkReload,
+	isAnotherBuild,
 	PRELOAD_ERROR_EVENT,
 	STALE_CHUNK_RELOAD_KEY,
 	STALE_CHUNK_RELOAD_WINDOW_MS,
 } from '@/lib/staleChunkReload';
 
-// User journey: as a user with a tab opened on the previous build, when a deploy removes
-// the hashed chunk my next lazy route needs, I want the page to refresh itself once so I
-// land on the new build instead of the 418 crash screen — and never get stuck in a reload
-// loop if the refresh does not cure it.
+// User journeys:
+// - With a tab opened on the previous build, when a deploy removes the hashed chunk my next
+//   lazy route needs, I want the page to refresh itself once so I land on the new build, and
+//   never get stuck in a reload loop if the refresh does not cure it.
+// - When a chunk fails only because my connection dropped for a moment, I want the page left
+//   as it is: what I typed stays, and the action that needed the chunk says it failed.
+// - While my wallet is signing or a transaction is being sent, I never want the page reloaded
+//   under it.
 
 function makeEvent() {
 	const event = new Event(PRELOAD_ERROR_EVENT, { cancelable: true }) as Event & {
@@ -37,51 +42,120 @@ function makeDeps(overrides: Partial<Parameters<typeof handlePreloadError>[1]> =
 		storage: makeStorage(),
 		now: () => 1_000_000,
 		report: vi.fn(),
+		isOnline: vi.fn(() => true),
+		isWalletFlowBusy: vi.fn(() => false),
+		isBuildStale: vi.fn(() => Promise.resolve(true)),
 		...overrides,
 	};
 }
 
 describe('handlePreloadError', () => {
-	it('reloads once on the first stale-chunk failure and records when it did so', () => {
+	it('reloads once when the site serves another build, and records when it did so', async () => {
 		const storage = makeStorage();
 		const deps = makeDeps({ storage });
-		const event = makeEvent();
 
-		const outcome = handlePreloadError(event, deps);
+		const outcome = await handlePreloadError(makeEvent(), deps);
 
 		expect(outcome).toBe('reloaded');
 		expect(deps.reload).toHaveBeenCalledTimes(1);
-		expect(event.defaultPrevented).toBe(true);
 		expect(storage.setItem).toHaveBeenCalledWith(STALE_CHUNK_RELOAD_KEY, '1000000');
 		expect(deps.report).toHaveBeenCalledTimes(1);
 	});
 
-	it('does not reload again inside the guard window, letting the error surface instead', () => {
-		const deps = makeDeps({
-			storage: makeStorage({ [STALE_CHUNK_RELOAD_KEY]: String(1_000_000 - 2_000) }),
-		});
-		const event = makeEvent();
+	it('leaves the page as it is when the build is still the one deployed', async () => {
+		const storage = makeStorage();
+		const deps = makeDeps({ storage, isBuildStale: vi.fn(() => Promise.resolve(false)) });
 
-		const outcome = handlePreloadError(event, deps);
+		const outcome = await handlePreloadError(makeEvent(), deps);
 
 		expect(outcome).toBe('suppressed');
 		expect(deps.reload).not.toHaveBeenCalled();
-		expect(event.defaultPrevented).toBe(false);
+		expect(storage.setItem).not.toHaveBeenCalled();
+	});
+
+	it('never swallows the import error, so the action that needed the chunk fails as itself', async () => {
+		const stale = makeEvent();
+		const current = makeEvent();
+
+		await handlePreloadError(stale, makeDeps());
+		await handlePreloadError(
+			current,
+			makeDeps({ isBuildStale: vi.fn(() => Promise.resolve(false)) }),
+		);
+
+		expect(stale.defaultPrevented).toBe(false);
+		expect(current.defaultPrevented).toBe(false);
+	});
+
+	it('does not reload, or ask the site anything, while the browser is offline', async () => {
+		const deps = makeDeps({ isOnline: vi.fn(() => false) });
+
+		expect(await handlePreloadError(makeEvent(), deps)).toBe('suppressed');
+		expect(deps.isBuildStale).not.toHaveBeenCalled();
+		expect(deps.reload).not.toHaveBeenCalled();
+	});
+
+	it('does not reload while a wallet flow is under way', async () => {
+		const deps = makeDeps({ isWalletFlowBusy: vi.fn(() => true) });
+
+		expect(await handlePreloadError(makeEvent(), deps)).toBe('suppressed');
+		expect(deps.isBuildStale).not.toHaveBeenCalled();
+		expect(deps.reload).not.toHaveBeenCalled();
+	});
+
+	it('does not reload when a wallet flow started while the build was being checked', async () => {
+		let isBusy = false;
+		const storage = makeStorage();
+		const deps = makeDeps({
+			storage,
+			isWalletFlowBusy: vi.fn(() => isBusy),
+			isBuildStale: vi.fn(() => {
+				isBusy = true;
+				return Promise.resolve(true);
+			}),
+		});
+
+		expect(await handlePreloadError(makeEvent(), deps)).toBe('suppressed');
+		expect(deps.reload).not.toHaveBeenCalled();
+		expect(storage.setItem).not.toHaveBeenCalled();
+	});
+
+	it('does not reload when the build cannot be checked', async () => {
+		const deps = makeDeps({
+			isBuildStale: vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))),
+		});
+
+		expect(await handlePreloadError(makeEvent(), deps)).toBe('suppressed');
+		expect(deps.reload).not.toHaveBeenCalled();
+		expect(deps.report).toHaveBeenCalledWith(
+			expect.any(String),
+			expect.objectContaining({ check: 'TypeError' }),
+		);
+	});
+
+	it('does not reload again inside the guard window, letting the error surface instead', async () => {
+		const deps = makeDeps({
+			storage: makeStorage({ [STALE_CHUNK_RELOAD_KEY]: String(1_000_000 - 2_000) }),
+		});
+
+		expect(await handlePreloadError(makeEvent(), deps)).toBe('suppressed');
+		expect(deps.reload).not.toHaveBeenCalled();
+		expect(deps.isBuildStale).not.toHaveBeenCalled();
 		expect(deps.report).toHaveBeenCalledTimes(1);
 	});
 
-	it('reloads again once the guard window has elapsed', () => {
+	it('reloads again once the guard window has elapsed', async () => {
 		const deps = makeDeps({
 			storage: makeStorage({
 				[STALE_CHUNK_RELOAD_KEY]: String(1_000_000 - STALE_CHUNK_RELOAD_WINDOW_MS - 1),
 			}),
 		});
 
-		expect(handlePreloadError(makeEvent(), deps)).toBe('reloaded');
+		expect(await handlePreloadError(makeEvent(), deps)).toBe('reloaded');
 		expect(deps.reload).toHaveBeenCalledTimes(1);
 	});
 
-	it('fails safe when storage is unavailable: no reload, error surfaces', () => {
+	it('fails safe when storage is unavailable: no reload, error surfaces', async () => {
 		const throwing = {
 			getItem: vi.fn(() => {
 				throw new DOMException('denied', 'SecurityError');
@@ -89,26 +163,62 @@ describe('handlePreloadError', () => {
 			setItem: vi.fn(),
 		};
 		const deps = makeDeps({ storage: throwing });
-		const event = makeEvent();
 
-		expect(handlePreloadError(event, deps)).toBe('suppressed');
+		expect(await handlePreloadError(makeEvent(), deps)).toBe('suppressed');
 		expect(deps.reload).not.toHaveBeenCalled();
-		expect(event.defaultPrevented).toBe(false);
 	});
 
-	it('fails safe when storage is null: no reload, error surfaces', () => {
+	it('fails safe when storage is null: no reload, error surfaces', async () => {
 		const deps = makeDeps({ storage: null });
-		const event = makeEvent();
 
-		expect(handlePreloadError(event, deps)).toBe('suppressed');
+		expect(await handlePreloadError(makeEvent(), deps)).toBe('suppressed');
 		expect(deps.reload).not.toHaveBeenCalled();
-		expect(event.defaultPrevented).toBe(false);
 	});
 
-	it('treats a corrupt stored timestamp as no prior reload', () => {
+	it('fails safe when the reload cannot be recorded: no reload', async () => {
+		const storage = {
+			getItem: vi.fn(() => null),
+			setItem: vi.fn(() => {
+				throw new DOMException('full', 'QuotaExceededError');
+			}),
+		};
+		const deps = makeDeps({ storage });
+
+		expect(await handlePreloadError(makeEvent(), deps)).toBe('suppressed');
+		expect(deps.reload).not.toHaveBeenCalled();
+	});
+
+	it('treats a corrupt stored timestamp as no prior reload', async () => {
 		const deps = makeDeps({ storage: makeStorage({ [STALE_CHUNK_RELOAD_KEY]: 'garbage' }) });
 
-		expect(handlePreloadError(makeEvent(), deps)).toBe('reloaded');
+		expect(await handlePreloadError(makeEvent(), deps)).toBe('reloaded');
+	});
+});
+
+describe('isAnotherBuild', () => {
+	const entry = '/assets/index-AbC123.js';
+
+	it('is false when the served page names the entry script this page runs', () => {
+		const html = `<html><head><script type="module" crossorigin src="${entry}"></script></head></html>`;
+
+		expect(isAnotherBuild(entry, html)).toBe(false);
+	});
+
+	it('is true when the served page names another entry script', () => {
+		const html =
+			'<html><head><script type="module" crossorigin src="/assets/index-XyZ789.js"></script></head></html>';
+
+		expect(isAnotherBuild(entry, html)).toBe(true);
+	});
+
+	it('is false when this page has no entry script to compare (nothing to conclude)', () => {
+		expect(isAnotherBuild(null, '<html></html>')).toBe(false);
+		expect(isAnotherBuild('', '<html></html>')).toBe(false);
+	});
+
+	it('is false for an answer that is not the app page at all', () => {
+		expect(isAnotherBuild(entry, '')).toBe(false);
+		expect(isAnotherBuild(entry, 'Service Unavailable')).toBe(false);
 	});
 });
 
@@ -117,15 +227,59 @@ describe('installStaleChunkReload', () => {
 		vi.restoreAllMocks();
 	});
 
-	it('listens for the Vite preload-error event on window and can be uninstalled', () => {
+	it('listens for the Vite preload-error event on window and can be uninstalled', async () => {
 		const deps = makeDeps();
 
 		const uninstall = installStaleChunkReload(deps);
 		window.dispatchEvent(makeEvent());
-		expect(deps.reload).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() => expect(deps.reload).toHaveBeenCalledTimes(1));
 
 		uninstall();
 		window.dispatchEvent(makeEvent());
+		await Promise.resolve();
+		expect(deps.isBuildStale).toHaveBeenCalledTimes(1);
 		expect(deps.reload).toHaveBeenCalledTimes(1);
+	});
+
+	it('checks the build once for chunks that fail together', async () => {
+		let settle: (_stale: boolean) => void = () => {};
+		const deps = makeDeps({
+			isBuildStale: vi.fn(
+				() =>
+					new Promise<boolean>(resolve => {
+						settle = resolve;
+					}),
+			),
+		});
+
+		const uninstall = installStaleChunkReload(deps);
+		window.dispatchEvent(makeEvent());
+		window.dispatchEvent(makeEvent());
+		window.dispatchEvent(makeEvent());
+		settle(true);
+		await vi.waitFor(() => expect(deps.reload).toHaveBeenCalledTimes(1));
+		uninstall();
+
+		expect(deps.isBuildStale).toHaveBeenCalledTimes(1);
+	});
+
+	it('handles the next failure after one whose handling threw', async () => {
+		const report = vi
+			.fn()
+			.mockImplementationOnce(() => {
+				throw new Error('report failed');
+			})
+			.mockImplementation(() => {});
+		const deps = makeDeps({ report });
+
+		const uninstall = installStaleChunkReload(deps);
+		window.dispatchEvent(makeEvent());
+		await vi.waitFor(() => expect(deps.isBuildStale).toHaveBeenCalledTimes(1));
+		await new Promise(resolve => {
+			setTimeout(resolve, 0);
+		});
+		window.dispatchEvent(makeEvent());
+		await vi.waitFor(() => expect(deps.isBuildStale).toHaveBeenCalledTimes(2));
+		uninstall();
 	});
 });
