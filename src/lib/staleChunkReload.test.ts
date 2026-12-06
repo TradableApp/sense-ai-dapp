@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+	BUILD_CHECK_PATH,
 	handlePreloadError,
 	installStaleChunkReload,
 	isAnotherBuild,
@@ -8,6 +9,7 @@ import {
 	STALE_CHUNK_RELOAD_KEY,
 	STALE_CHUNK_RELOAD_WINDOW_MS,
 } from '@/lib/staleChunkReload';
+import { setWalletFlowBusy } from '@/lib/walletFlowBusy';
 
 // User journeys:
 // - With a tab opened on the previous build, when a deploy removes the hashed chunk my next
@@ -211,6 +213,25 @@ describe('isAnotherBuild', () => {
 		expect(isAnotherBuild(entry, html)).toBe(true);
 	});
 
+	it('is true when the served entry only starts or ends with this one', () => {
+		const longer = `<html><head><script type="module" src="${entry}.map"></script></head></html>`;
+
+		expect(isAnotherBuild(entry, longer)).toBe(true);
+	});
+
+	it('reads the entry whatever the order of its attributes or the quotes around them', () => {
+		const html = `<html><head><script src='${entry}' crossorigin type=module></script></head></html>`;
+
+		expect(isAnotherBuild(entry, html)).toBe(false);
+		expect(isAnotherBuild('/assets/index-XyZ789.js', html)).toBe(true);
+	});
+
+	it('compares the module script, not a classic script that comes before it', () => {
+		const html = `<html><head><script src="/gtm.js"></script><script type="module" src="${entry}"></script></head></html>`;
+
+		expect(isAnotherBuild(entry, html)).toBe(false);
+	});
+
 	it('is false when this page has no entry script to compare (nothing to conclude)', () => {
 		expect(isAnotherBuild(null, '<html></html>')).toBe(false);
 		expect(isAnotherBuild('', '<html></html>')).toBe(false);
@@ -223,22 +244,40 @@ describe('isAnotherBuild', () => {
 });
 
 describe('installStaleChunkReload', () => {
+	let uninstall: () => void = () => {};
+
 	afterEach(() => {
+		uninstall();
+		uninstall = () => {};
 		vi.restoreAllMocks();
 	});
 
 	it('listens for the Vite preload-error event on window and can be uninstalled', async () => {
-		const deps = makeDeps();
+		const deps = makeDeps({ isBuildStale: vi.fn(() => Promise.resolve(false)) });
 
-		const uninstall = installStaleChunkReload(deps);
+		uninstall = installStaleChunkReload(deps);
 		window.dispatchEvent(makeEvent());
-		await vi.waitFor(() => expect(deps.reload).toHaveBeenCalledTimes(1));
+		await vi.waitFor(() => expect(deps.report).toHaveBeenCalledTimes(1));
+		window.dispatchEvent(makeEvent());
+		await vi.waitFor(() => expect(deps.isBuildStale).toHaveBeenCalledTimes(2));
 
 		uninstall();
 		window.dispatchEvent(makeEvent());
-		await Promise.resolve();
-		expect(deps.isBuildStale).toHaveBeenCalledTimes(1);
-		expect(deps.reload).toHaveBeenCalledTimes(1);
+		await new Promise(resolve => {
+			setTimeout(resolve, 0);
+		});
+		expect(deps.isBuildStale).toHaveBeenCalledTimes(2);
+	});
+
+	it('leaves the import error to propagate from the installed listener too', async () => {
+		const deps = makeDeps();
+		const event = makeEvent();
+
+		uninstall = installStaleChunkReload(deps);
+		window.dispatchEvent(event);
+		await vi.waitFor(() => expect(deps.reload).toHaveBeenCalledTimes(1));
+
+		expect(event.defaultPrevented).toBe(false);
 	});
 
 	it('checks the build once for chunks that fail together', async () => {
@@ -252,13 +291,12 @@ describe('installStaleChunkReload', () => {
 			),
 		});
 
-		const uninstall = installStaleChunkReload(deps);
+		uninstall = installStaleChunkReload(deps);
 		window.dispatchEvent(makeEvent());
 		window.dispatchEvent(makeEvent());
 		window.dispatchEvent(makeEvent());
 		settle(true);
 		await vi.waitFor(() => expect(deps.reload).toHaveBeenCalledTimes(1));
-		uninstall();
 
 		expect(deps.isBuildStale).toHaveBeenCalledTimes(1);
 	});
@@ -272,7 +310,7 @@ describe('installStaleChunkReload', () => {
 			.mockImplementation(() => {});
 		const deps = makeDeps({ report, isBuildStale: vi.fn(() => Promise.resolve(false)) });
 
-		const uninstall = installStaleChunkReload(deps);
+		uninstall = installStaleChunkReload(deps);
 		window.dispatchEvent(makeEvent());
 		await vi.waitFor(() => expect(deps.isBuildStale).toHaveBeenCalledTimes(1));
 		await new Promise(resolve => {
@@ -280,6 +318,132 @@ describe('installStaleChunkReload', () => {
 		});
 		window.dispatchEvent(makeEvent());
 		await vi.waitFor(() => expect(deps.isBuildStale).toHaveBeenCalledTimes(2));
+	});
+});
+
+// The installed handler with its real dependencies: this page's entry script, the request to
+// the host, the browser's online flag, the published wallet-flow flag and sessionStorage.
+describe('installStaleChunkReload with its own dependencies', () => {
+	const ENTRY = '/assets/index-AbC123.js';
+	const pageNaming = (src: string) =>
+		`<!doctype html><html><head><script type="module" crossorigin src="${src}"></script></head><body><div id="root"></div></body></html>`;
+	const reload = vi.fn();
+	const fetchMock = vi.fn<typeof fetch>();
+	let uninstall: () => void = () => {};
+
+	// Written as markup: a script parsed from markup is never fetched or run, one appended is.
+	function addScript(attributes: Record<string, string>) {
+		const written = Object.entries(attributes)
+			.map(([name, value]) => `${name}="${value}"`)
+			.join(' ');
+		document.head.insertAdjacentHTML('beforeend', `<script ${written}></script>`);
+	}
+
+	const settled = () =>
+		new Promise(resolve => {
+			setTimeout(resolve, 0);
+		});
+
+	beforeEach(() => {
+		reload.mockReset();
+		fetchMock.mockReset();
+		sessionStorage.clear();
+		setWalletFlowBusy(false);
+		document.head.querySelectorAll('script').forEach(script => script.remove());
+		vi.stubGlobal('fetch', fetchMock);
+		Object.defineProperty(window, 'location', {
+			configurable: true,
+			value: { ...window.location, reload },
+		});
+		uninstall = installStaleChunkReload();
+	});
+
+	afterEach(() => {
 		uninstall();
+		setWalletFlowBusy(false);
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	it('asks the host for the page past every cache and reloads once when it names another entry', async () => {
+		addScript({ type: 'module', src: ENTRY });
+		fetchMock.mockResolvedValue(new Response(pageNaming('/assets/index-XyZ789.js')));
+
+		window.dispatchEvent(makeEvent());
+
+		await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(fetchMock).toHaveBeenCalledWith(
+			BUILD_CHECK_PATH,
+			expect.objectContaining({ cache: 'no-store', redirect: 'error' }),
+		);
+		expect(sessionStorage.getItem(STALE_CHUNK_RELOAD_KEY)).not.toBeNull();
+	});
+
+	it('does not reload when the host names the entry this page runs', async () => {
+		addScript({ type: 'module', src: ENTRY });
+		fetchMock.mockResolvedValue(new Response(pageNaming(ENTRY)));
+
+		window.dispatchEvent(makeEvent());
+		await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+		await settled();
+
+		expect(reload).not.toHaveBeenCalled();
+		expect(sessionStorage.getItem(STALE_CHUNK_RELOAD_KEY)).toBeNull();
+	});
+
+	it('does not take an error answer for the page, whatever it holds', async () => {
+		addScript({ type: 'module', src: ENTRY });
+		fetchMock.mockResolvedValue(
+			new Response(pageNaming('/assets/index-XyZ789.js'), { status: 503 }),
+		);
+
+		window.dispatchEvent(makeEvent());
+		await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+		await settled();
+
+		expect(reload).not.toHaveBeenCalled();
+	});
+
+	it('compares this page by its module script, not a classic script before it', async () => {
+		addScript({ src: '/gtm.js' });
+		addScript({ type: 'module', src: ENTRY });
+		fetchMock.mockResolvedValue(new Response(pageNaming(ENTRY)));
+
+		window.dispatchEvent(makeEvent());
+		await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+		await settled();
+
+		expect(reload).not.toHaveBeenCalled();
+	});
+
+	it('asks nothing when this page has no entry script to compare', async () => {
+		window.dispatchEvent(makeEvent());
+		await settled();
+
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(reload).not.toHaveBeenCalled();
+	});
+
+	it('asks nothing while the published wallet-flow flag is set', async () => {
+		addScript({ type: 'module', src: ENTRY });
+		setWalletFlowBusy(true);
+
+		window.dispatchEvent(makeEvent());
+		await settled();
+
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(reload).not.toHaveBeenCalled();
+	});
+
+	it('asks nothing while the browser says it is offline', async () => {
+		addScript({ type: 'module', src: ENTRY });
+		vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+
+		window.dispatchEvent(makeEvent());
+		await settled();
+
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(reload).not.toHaveBeenCalled();
 	});
 });

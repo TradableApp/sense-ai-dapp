@@ -209,10 +209,12 @@ snapshots anywhere in the file), with `T-PLAN-13` testnet-skipped (see below). `
 skip on the localnet's dev server, which loads modules one by one and raises no preload error. With
 service workers blocked for the two tests (a worker answers a chunk from its precache, past the
 page's routes), each opens a lazy public route inside the page with that route's chunk made to
-fail: `T-INIT-14` leaves the host's own answer to the build check and expects no reload, the crash
-screen and the same URL; `T-INIT-15` answers the build check with a page that names another entry
-script and expects exactly one reload, after which the route renders. Neither needs a wallet or
-moves funds.
+fail. `T-INIT-14` leaves the host's own answer to the build check, waits for that answer's body and
+expects the same document still there (a mark on `window` that only a new document removes), the
+crash screen and the same URL. `T-INIT-15` answers the build check with a page that names another
+entry script and expects exactly one document load, a second request for the chunk and the route's
+own content, within a page load's budget (60 s; the hosted bundle has taken over 20 s). Neither
+needs a wallet or moves funds.
 
 ### Resilience checks (`testnet-resilience` project)
 

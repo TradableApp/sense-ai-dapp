@@ -3,7 +3,7 @@ import { cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import UpdatePrompt, { UPDATE_TOAST_ID } from '@/components/UpdatePrompt';
-import { isWalletFlowBusy } from '@/lib/walletFlowBusy';
+import { isWalletFlowBusy, setWalletFlowBusy } from '@/lib/walletFlowBusy';
 
 type ToastOptions = {
 	id?: string | number;
@@ -90,6 +90,7 @@ const lastToastOptions = (): ToastOptions => {
 
 beforeEach(() => {
 	sw.needRefresh = false;
+	setWalletFlowBusy(false);
 	session.status = 'ready';
 	vi.clearAllMocks();
 	Object.defineProperty(window, 'location', {
@@ -220,6 +221,7 @@ describe('UpdatePrompt', () => {
 
 	it('says a wallet flow is under way while a mutation is pending, for the stale-build reload', async () => {
 		const client = new QueryClient();
+		expect(isWalletFlowBusy()).toBe(false);
 		const finish = startPendingMutation(client);
 		renderPrompt(client);
 		await waitFor(() => expect(isWalletFlowBusy()).toBe(true));

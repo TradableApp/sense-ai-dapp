@@ -67,18 +67,24 @@ const describePayload = (payload: unknown): string =>
 
 const errorName = (error: unknown): string => (error instanceof Error ? error.name : 'unknown');
 
-const MODULE_SCRIPT = /<script\b[^>]*\btype="module"[^>]*\bsrc="/i;
+/** The entry script of a built page: the one module script its index.html carries. */
+const ENTRY_SCRIPT = 'script[type="module"][src]';
+
+const entrySrcOf = (root: Document): string | null =>
+	root.querySelector(ENTRY_SCRIPT)?.getAttribute('src') || null;
 
 /**
  * Whether `servedHtml`, the app's page as the host serves it now, belongs to another build
- * than the one whose entry script is `entrySrc`. False when there is nothing to conclude: no
- * entry script to compare, or an answer that is not the app's page (an error page, a captive
- * portal).
+ * than the one whose entry script is `entrySrc`. The served page is parsed and asked for its
+ * entry script the way this page is, so the two are compared like for like. False when there
+ * is nothing to conclude: no entry script to compare, or an answer with none (an error page,
+ * a captive portal).
  */
 export function isAnotherBuild(entrySrc: string | null, servedHtml: string): boolean {
 	if (!entrySrc) return false;
-	if (!MODULE_SCRIPT.test(servedHtml)) return false;
-	return !servedHtml.includes(`"${entrySrc}"`);
+	const servedSrc = entrySrcOf(new DOMParser().parseFromString(servedHtml, 'text/html'));
+	if (!servedSrc) return false;
+	return servedSrc !== entrySrc;
 }
 
 /**
@@ -159,21 +165,25 @@ export async function handlePreloadError(
 	return 'reloaded';
 }
 
-const currentEntrySrc = (): string | null =>
-	document.querySelector('script[type="module"][src]')?.getAttribute('src') ?? null;
-
 /** Asks the host for the app's page, past every cache, and compares it with this page. */
 async function isServedBuildAnother(): Promise<boolean> {
-	const entrySrc = currentEntrySrc();
+	const entrySrc = entrySrcOf(document);
 	if (!entrySrc) return false;
-	const response = await fetch(BUILD_CHECK_PATH, {
-		cache: 'no-store',
-		credentials: 'same-origin',
-		redirect: 'error',
-		signal: AbortSignal.timeout(BUILD_CHECK_TIMEOUT_MS),
-	});
-	if (!response.ok) throw new Error('The build check was not answered with the page.');
-	return isAnotherBuild(entrySrc, await response.text());
+	// A controller and a timer, not AbortSignal.timeout: older webviews do not have it.
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), BUILD_CHECK_TIMEOUT_MS);
+	try {
+		const response = await fetch(BUILD_CHECK_PATH, {
+			cache: 'no-store',
+			credentials: 'same-origin',
+			redirect: 'error',
+			signal: controller.signal,
+		});
+		if (!response.ok) throw new Error('The build check was not answered with the page.');
+		return isAnotherBuild(entrySrc, await response.text());
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 const defaultDeps = (): StaleChunkReloadDeps => ({
