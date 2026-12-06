@@ -70,19 +70,39 @@ const errorName = (error: unknown): string => (error instanceof Error ? error.na
 /** The entry script of a built page: the one module script its index.html carries. */
 const ENTRY_SCRIPT = 'script[type="module"][src]';
 
-const entrySrcOf = (root: Document): string | null =>
-	root.querySelector(ENTRY_SCRIPT)?.getAttribute('src') || null;
+const SCRIPT_TAG = /<script\b([^>]*)>/gi;
+
+/** One attribute of a tag's text, whatever quotes its value has; null when it has none. */
+function attributeOf(tagText: string, name: string): string | null {
+	const match = new RegExp(
+		`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`,
+		'i',
+	).exec(tagText);
+	return match ? match[1] ?? match[2] ?? match[3] ?? null : null;
+}
+
+/**
+ * The `src` of the first module script `html` writes, read from the text. The page is never
+ * parsed into a document: nothing in `src/` builds HTML from a string (the
+ * `conversation-text-inert` guard), and a script tag's attributes are all this needs.
+ */
+function writtenEntrySrc(html: string): string | null {
+	const tags = Array.from(html.matchAll(SCRIPT_TAG), match => match[1] ?? '');
+	const entry = tags.find(
+		tag => attributeOf(tag, 'type')?.toLowerCase() === 'module' && attributeOf(tag, 'src'),
+	);
+	return entry === undefined ? null : attributeOf(entry, 'src');
+}
 
 /**
  * Whether `servedHtml`, the app's page as the host serves it now, belongs to another build
- * than the one whose entry script is `entrySrc`. The served page is parsed and asked for its
- * entry script the way this page is, so the two are compared like for like. False when there
- * is nothing to conclude: no entry script to compare, or an answer with none (an error page,
- * a captive portal).
+ * than the one whose entry script is `entrySrc`: the served page's first module script is
+ * compared with this page's. False when there is nothing to conclude: no entry script to
+ * compare, or an answer that writes none (an error page, a captive portal).
  */
 export function isAnotherBuild(entrySrc: string | null, servedHtml: string): boolean {
 	if (!entrySrc) return false;
-	const servedSrc = entrySrcOf(new DOMParser().parseFromString(servedHtml, 'text/html'));
+	const servedSrc = writtenEntrySrc(servedHtml);
 	if (!servedSrc) return false;
 	return servedSrc !== entrySrc;
 }
@@ -167,7 +187,7 @@ export async function handlePreloadError(
 
 /** Asks the host for the app's page, past every cache, and compares it with this page. */
 async function isServedBuildAnother(): Promise<boolean> {
-	const entrySrc = entrySrcOf(document);
+	const entrySrc = document.querySelector(ENTRY_SCRIPT)?.getAttribute('src') || null;
 	if (!entrySrc) return false;
 	// A controller and a timer, not AbortSignal.timeout: older webviews do not have it.
 	const controller = new AbortController();
