@@ -12,6 +12,8 @@ import {
 } from '@/lib/staleChunkReload';
 import { setWalletFlowBusy } from '@/lib/walletFlowBusy';
 
+vi.mock('@sentry/react', () => ({ addBreadcrumb: vi.fn(), captureException: vi.fn() }));
+
 // User journeys:
 // - With a tab opened on the previous build, when a deploy removes the hashed chunk my next
 //   lazy route needs, I want the page to refresh itself once so I land on the new build, and
@@ -180,7 +182,7 @@ describe('handlePreloadError', () => {
 	});
 
 	it('keeps waiting when another wallet flow has started by the time the first ended', async () => {
-		const busyAnswers = [true, true, false];
+		const busyAnswers = [true, true, true, false];
 		const deps = makeDeps({
 			isWalletFlowBusy: vi.fn(() => busyAnswers.shift() ?? false),
 		});
@@ -386,6 +388,7 @@ describe('installStaleChunkReload', () => {
 		window.dispatchEvent(makeEvent());
 		window.dispatchEvent(makeEvent());
 		window.dispatchEvent(makeEvent());
+		await vi.waitFor(() => expect(deps.isBuildStale).toHaveBeenCalledTimes(1));
 		settle(true);
 		await vi.waitFor(() => expect(deps.reload).toHaveBeenCalledTimes(1));
 
@@ -548,7 +551,6 @@ describe('installStaleChunkReload with its own dependencies', () => {
 	});
 
 	it('leaves a trace when handling a failure itself fails', async () => {
-		const addBreadcrumb = vi.spyOn(Sentry, 'addBreadcrumb');
 		addScript({ type: 'module', src: ENTRY });
 		fetchMock.mockResolvedValue(new Response(pageNaming('/assets/index-XyZ789.js')));
 		reload.mockImplementation(() => {
@@ -558,7 +560,7 @@ describe('installStaleChunkReload with its own dependencies', () => {
 		window.dispatchEvent(makeEvent());
 
 		await vi.waitFor(() =>
-			expect(addBreadcrumb).toHaveBeenCalledWith(
+			expect(Sentry.addBreadcrumb).toHaveBeenCalledWith(
 				expect.objectContaining({ message: 'stale chunk: handling the failure failed' }),
 			),
 		);

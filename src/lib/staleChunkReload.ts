@@ -1,6 +1,7 @@
 import * as Sentry from '@sentry/react';
 
-import { isWalletFlowBusy } from '@/lib/walletFlowBusy';
+import { reportStaleChunkOutcome, type StaleChunkOutcome } from '@/lib/staleChunkReport';
+import { isWalletFlowBusy, whenWalletFlowIdle } from '@/lib/walletFlowBusy';
 
 /**
  * Recover from a stale-chunk failure after a deploy.
@@ -15,12 +16,17 @@ import { isWalletFlowBusy } from '@/lib/walletFlowBusy';
  * text in the composer, an open edit box), so before reloading this asks the site which build
  * it serves and reloads only when it is another one. It does not reload:
  *
- * - while the browser says it is offline;
- * - while a wallet flow is under way (a transaction or the session signature), before the
- *   check and again after it, since a reload aborts the flow;
+ * - while the browser says it is offline: it waits for the connection, then decides;
+ * - while a wallet flow is under way (a transaction or the session signature), since a reload
+ *   aborts the flow: it waits for the flow to end, before the check and again after it, then
+ *   decides. The wait matters: a send whose own chunk is gone is itself the flow under way,
+ *   and once it has failed the stale build must still be found;
  * - when the site cannot be asked, or serves this build;
  * - twice within the guard window: a reload that did not cure the failure is not repeated,
  *   and each reload is recorded in sessionStorage to know.
+ *
+ * Every decision is a breadcrumb, and one that ends without a reload is also reported once per
+ * page load by its kind (`staleChunkReport.ts`).
  *
  * The import error is never swallowed (`preventDefault` is not called): the check takes a
  * request, and until it answers nothing says the build is stale. The action that needed the
@@ -51,6 +57,12 @@ export interface StaleChunkReloadDeps {
 	isWalletFlowBusy: () => boolean;
 	/** Whether the site now serves another build than this page's. Rejects when it cannot tell. */
 	isBuildStale: () => Promise<boolean>;
+	/** Resolves once the browser says it is online. */
+	whenOnline: () => Promise<void>;
+	/** Resolves once no wallet flow is under way. */
+	whenWalletFlowIdle: () => Promise<void>;
+	/** Says, by kind only, why a failed chunk was not answered with a reload. */
+	reportOutcome: (_outcome: StaleChunkOutcome) => void;
 }
 
 export type PreloadErrorEvent = Event & { payload?: unknown };
@@ -107,6 +119,21 @@ export function isAnotherBuild(entrySrc: string | null, servedHtml: string): boo
 	return servedSrc !== entrySrc;
 }
 
+/** Waits until no wallet flow is under way, saying so once if one is. */
+async function waitOutWalletFlow(
+	deps: StaleChunkReloadDeps,
+	message: string,
+	reason: string,
+): Promise<void> {
+	if (!deps.isWalletFlowBusy()) return;
+	deps.report(message, { reason });
+	while (deps.isWalletFlowBusy()) {
+		// One flow can follow another before this runs again, so ask each time.
+		// eslint-disable-next-line no-await-in-loop
+		await deps.whenWalletFlowIdle();
+	}
+}
+
 /**
  * Decides, with side effects behind injected deps so the policy is unit-testable. Returns what
  * it did: `'reloaded'` (the page is reloading) or `'suppressed'` (nothing done). Either way the
@@ -119,18 +146,16 @@ export async function handlePreloadError(
 	const reason = describePayload(event.payload);
 
 	if (!deps.isOnline()) {
-		deps.report('chunk failed while offline, not reloading', { reason });
-		return 'suppressed';
+		deps.report('chunk failed while offline, waiting for the connection', { reason });
+		await deps.whenOnline();
 	}
-	if (deps.isWalletFlowBusy()) {
-		deps.report('chunk failed during a wallet flow, not reloading', { reason });
-		return 'suppressed';
-	}
+	await waitOutWalletFlow(deps, 'chunk failed during a wallet flow, waiting for it to end', reason);
 
 	// No storage means no way to bound a reload loop: surface the error instead.
 	const { storage } = deps;
 	if (!storage) {
 		deps.report('stale chunk: storage unavailable, not reloading', { reason });
+		deps.reportOutcome('no-storage');
 		return 'suppressed';
 	}
 
@@ -141,6 +166,7 @@ export async function handlePreloadError(
 		// Storage denied (private mode, blocked site data): without a record we cannot bound
 		// the loop, so surface the error rather than risk reloading forever.
 		deps.report('stale chunk: storage unavailable, not reloading', { reason });
+		deps.reportOutcome('no-storage');
 		return 'suppressed';
 	}
 
@@ -150,6 +176,7 @@ export async function handlePreloadError(
 			reason,
 			msSinceReload: startedAt - lastReloadAt,
 		});
+		deps.reportOutcome('reload-did-not-help');
 		return 'suppressed';
 	}
 
@@ -161,17 +188,20 @@ export async function handlePreloadError(
 			reason,
 			check: errorName(error),
 		});
+		deps.reportOutcome('check-failed');
 		return 'suppressed';
 	}
 	if (!isStale) {
 		deps.report('chunk failed on the current build, not reloading', { reason });
+		deps.reportOutcome('current-build');
 		return 'suppressed';
 	}
 	// The check took a request: a flow may have started meanwhile.
-	if (deps.isWalletFlowBusy()) {
-		deps.report('stale chunk: a wallet flow started, not reloading', { reason });
-		return 'suppressed';
-	}
+	await waitOutWalletFlow(
+		deps,
+		'stale chunk: a wallet flow started, reloading once it ends',
+		reason,
+	);
 
 	try {
 		storage.setItem(STALE_CHUNK_RELOAD_KEY, String(deps.now()));
@@ -215,6 +245,13 @@ const defaultDeps = (): StaleChunkReloadDeps => ({
 	isOnline: () => navigator.onLine !== false,
 	isWalletFlowBusy,
 	isBuildStale: isServedBuildAnother,
+	whenOnline: () =>
+		new Promise(resolve => {
+			if (navigator.onLine !== false) resolve();
+			else window.addEventListener('online', () => resolve(), { once: true });
+		}),
+	whenWalletFlowIdle,
+	reportOutcome: reportStaleChunkOutcome,
 });
 
 /**
@@ -228,7 +265,13 @@ export function installStaleChunkReload(deps: StaleChunkReloadDeps = defaultDeps
 		isHandling = true;
 		handlePreloadError(event as PreloadErrorEvent, deps)
 			// Nothing here may become an unhandled rejection: the import error is the one to see.
-			.catch(() => {})
+			.catch((error: unknown) => {
+				try {
+					deps.report('stale chunk: handling the failure failed', { error: errorName(error) });
+				} catch {
+					// Nothing is left to report with.
+				}
+			})
 			.finally(() => {
 				isHandling = false;
 			});
