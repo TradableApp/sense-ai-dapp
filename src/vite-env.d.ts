@@ -76,6 +76,7 @@ declare module 'stopword' {
 }
 
 /** The release this build reports to Sentry under (`sense-ai-dapp@<commit>`), set by
- *  `vite.config.ts`; `null` when the build could not read its commit. Not defined under Vitest. */
+ *  `vite.config.ts`; `null` when the build could not read its commit. Vitest runs with no such
+ *  replacement, where the bare name throws: read it only behind `typeof`, as `sentry.ts` does. */
 // eslint-disable-next-line no-unused-vars, no-underscore-dangle
 declare const __SENTRY_RELEASE__: string | null;
