@@ -82,14 +82,13 @@ const errorName = (error: unknown): string => (error instanceof Error ? error.na
 /** The entry script of a built page: the one module script its index.html carries. */
 const ENTRY_SCRIPT = 'script[type="module"][src]';
 
-const SCRIPT_TAG = /<script\b([^>]*)>/gi;
+/** A tag's attribute value, whatever quotes it has: one fixed pattern per attribute read. */
+const ATTRIBUTE_VALUE = String.raw`\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))`;
+const TYPE_ATTRIBUTE = new RegExp(String.raw`(?:^|\s)type${ATTRIBUTE_VALUE}`, 'i');
+const SRC_ATTRIBUTE = new RegExp(String.raw`(?:^|\s)src${ATTRIBUTE_VALUE}`, 'i');
 
-/** One attribute of a tag's text, whatever quotes its value has; null when it has none. */
-function attributeOf(tagText: string, name: string): string | null {
-	const match = new RegExp(
-		`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`,
-		'i',
-	).exec(tagText);
+function attributeOf(tagText: string, attribute: RegExp): string | null {
+	const match = attribute.exec(tagText);
 	return match ? match[1] ?? match[2] ?? match[3] ?? null : null;
 }
 
@@ -99,11 +98,13 @@ function attributeOf(tagText: string, name: string): string | null {
  * `conversation-text-inert` guard), and a script tag's attributes are all this needs.
  */
 function writtenEntrySrc(html: string): string | null {
-	const tags = Array.from(html.matchAll(SCRIPT_TAG), match => match[1] ?? '');
+	const tags = Array.from(html.matchAll(/<script\b([^>]*)>/gi), match => match[1] ?? '');
 	const entry = tags.find(
-		tag => attributeOf(tag, 'type')?.toLowerCase() === 'module' && attributeOf(tag, 'src'),
+		tag =>
+			attributeOf(tag, TYPE_ATTRIBUTE)?.toLowerCase() === 'module' &&
+			attributeOf(tag, SRC_ATTRIBUTE),
 	);
-	return entry === undefined ? null : attributeOf(entry, 'src');
+	return entry === undefined ? null : attributeOf(entry, SRC_ATTRIBUTE);
 }
 
 /**
