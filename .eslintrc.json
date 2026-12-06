@@ -134,6 +134,7 @@
 		"FormData": true,
 		"FileReader": true,
 		"Blob": true,
-		"navigator": true
+		"navigator": true,
+		"__SENTRY_RELEASE__": "readonly"
 	}
 }

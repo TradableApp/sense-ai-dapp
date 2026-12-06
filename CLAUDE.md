@@ -194,6 +194,15 @@ Vite modes: `localnet` (chain 31337/Hardhat), `testnet` (chain 84532/Base Sepoli
 
 Production builds strip `console.log/info/debug` but keep `console.error/warn` for Sentry.
 
+Every build and dev server names its Sentry release from the commit it is made from
+(`sense-ai-dapp@<full commit id>`; `sentryReleaseFor` in `src/config/sentryRelease.ts`, read in
+`vite.config.ts` from `GITHUB_SHA` or the checkout's `git rev-parse HEAD`, given to the page as
+`__SENTRY_RELEASE__` and to the Sentry upload plugin as its release name). Sentry sends a page
+load's session only for a build that names a release, so a build made with no upload settings (a
+laptop build for the testnet site) still sends it; with no commit to read the build names none.
+The unit tests define none. `T-INIT-06` waits for the session item itself (`carriesSession` in
+`e2e/helpers/sentryRequest.ts`), not for any Sentry request.
+
 ## Cross-Repo Context
 
 This dApp is the user-facing layer of the SenseAI stack. It depends on four sibling repos:

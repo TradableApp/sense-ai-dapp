@@ -59,6 +59,11 @@ export function scrubBreadcrumb(breadcrumb: Breadcrumb): Breadcrumb | null {
 	}
 }
 
+/** The release the build named (`vite.config.ts`), or none: the unit tests define none. */
+function buildRelease(): string | undefined {
+	return typeof __SENTRY_RELEASE__ === 'string' ? __SENTRY_RELEASE__ : undefined;
+}
+
 export function initSentry() {
 	const dsn = import.meta.env.VITE_SENTRY_DSN;
 	if (!dsn) return;
@@ -70,6 +75,8 @@ export function initSentry() {
 	Sentry.init({
 		dsn,
 		environment,
+		// A page load's session is sent only for a build that names its release.
+		release: buildRelease(),
 		integrations: [
 			// Every performance mark and measure would become a span named after it; the live
 			// reasoning timing marks carry an answer id and are left out.
