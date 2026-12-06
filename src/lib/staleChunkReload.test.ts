@@ -270,7 +270,7 @@ describe('installStaleChunkReload', () => {
 				throw new Error('report failed');
 			})
 			.mockImplementation(() => {});
-		const deps = makeDeps({ report });
+		const deps = makeDeps({ report, isBuildStale: vi.fn(() => Promise.resolve(false)) });
 
 		const uninstall = installStaleChunkReload(deps);
 		window.dispatchEvent(makeEvent());
