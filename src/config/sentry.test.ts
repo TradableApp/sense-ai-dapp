@@ -133,7 +133,11 @@ describe('initSentry', () => {
 
 		initSentry();
 
-		expect(Sentry.init).toHaveBeenCalledWith(expect.objectContaining({ release: undefined }));
+		// Left out, not set to nothing: the SDK then falls back to the release the upload
+		// plugin puts into the page, which an explicit `undefined` would replace.
+		const [options] = vi.mocked(Sentry.init).mock.calls[0] ?? [];
+		expect(options).toBeDefined();
+		expect(options).not.toHaveProperty('release');
 	});
 
 	it('scrubs every breadcrumb before it is kept', () => {
