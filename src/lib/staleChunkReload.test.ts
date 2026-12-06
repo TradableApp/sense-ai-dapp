@@ -1,3 +1,4 @@
+import * as Sentry from '@sentry/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -47,6 +48,9 @@ function makeDeps(overrides: Partial<Parameters<typeof handlePreloadError>[1]> =
 		isOnline: vi.fn(() => true),
 		isWalletFlowBusy: vi.fn(() => false),
 		isBuildStale: vi.fn(() => Promise.resolve(true)),
+		whenOnline: vi.fn(() => Promise.resolve()),
+		whenWalletFlowIdle: vi.fn(() => Promise.resolve()),
+		reportOutcome: vi.fn(),
 		...overrides,
 	};
 }
@@ -89,24 +93,63 @@ describe('handlePreloadError', () => {
 		expect(current.defaultPrevented).toBe(false);
 	});
 
-	it('does not reload, or ask the site anything, while the browser is offline', async () => {
-		const deps = makeDeps({ isOnline: vi.fn(() => false) });
+	it('waits for the connection when the browser is offline, then decides', async () => {
+		let isOnline = false;
+		let comeBack: () => void = () => {};
+		const deps = makeDeps({
+			isOnline: vi.fn(() => isOnline),
+			whenOnline: vi.fn(
+				() =>
+					new Promise<void>(resolve => {
+						comeBack = () => {
+							isOnline = true;
+							resolve();
+						};
+					}),
+			),
+		});
 
-		expect(await handlePreloadError(makeEvent(), deps)).toBe('suppressed');
+		const handled = handlePreloadError(makeEvent(), deps);
+		await Promise.resolve();
 		expect(deps.isBuildStale).not.toHaveBeenCalled();
 		expect(deps.reload).not.toHaveBeenCalled();
+
+		comeBack();
+		expect(await handled).toBe('reloaded');
+		expect(deps.isBuildStale).toHaveBeenCalledTimes(1);
 	});
 
-	it('does not reload while a wallet flow is under way', async () => {
-		const deps = makeDeps({ isWalletFlowBusy: vi.fn(() => true) });
+	it('waits for a wallet flow to end before it asks the site, then decides', async () => {
+		// The send whose own chunk is gone is itself the flow under way: once it has failed, the
+		// stale build must still be found.
+		let isBusy = true;
+		let end: () => void = () => {};
+		const deps = makeDeps({
+			isWalletFlowBusy: vi.fn(() => isBusy),
+			whenWalletFlowIdle: vi.fn(
+				() =>
+					new Promise<void>(resolve => {
+						end = () => {
+							isBusy = false;
+							resolve();
+						};
+					}),
+			),
+		});
 
-		expect(await handlePreloadError(makeEvent(), deps)).toBe('suppressed');
+		const handled = handlePreloadError(makeEvent(), deps);
+		await Promise.resolve();
 		expect(deps.isBuildStale).not.toHaveBeenCalled();
 		expect(deps.reload).not.toHaveBeenCalled();
+
+		end();
+		expect(await handled).toBe('reloaded');
+		expect(deps.reload).toHaveBeenCalledTimes(1);
 	});
 
-	it('does not reload when a wallet flow started while the build was being checked', async () => {
+	it('holds the reload while a wallet flow that started during the check is under way', async () => {
 		let isBusy = false;
+		let end: () => void = () => {};
 		const storage = makeStorage();
 		const deps = makeDeps({
 			storage,
@@ -115,11 +158,59 @@ describe('handlePreloadError', () => {
 				isBusy = true;
 				return Promise.resolve(true);
 			}),
+			whenWalletFlowIdle: vi.fn(
+				() =>
+					new Promise<void>(resolve => {
+						end = () => {
+							isBusy = false;
+							resolve();
+						};
+					}),
+			),
 		});
 
-		expect(await handlePreloadError(makeEvent(), deps)).toBe('suppressed');
+		const handled = handlePreloadError(makeEvent(), deps);
+		await vi.waitFor(() => expect(deps.whenWalletFlowIdle).toHaveBeenCalledTimes(1));
 		expect(deps.reload).not.toHaveBeenCalled();
 		expect(storage.setItem).not.toHaveBeenCalled();
+
+		end();
+		expect(await handled).toBe('reloaded');
+		expect(deps.reload).toHaveBeenCalledTimes(1);
+	});
+
+	it('keeps waiting when another wallet flow has started by the time the first ended', async () => {
+		const busyAnswers = [true, true, false];
+		const deps = makeDeps({
+			isWalletFlowBusy: vi.fn(() => busyAnswers.shift() ?? false),
+		});
+
+		expect(await handlePreloadError(makeEvent(), deps)).toBe('reloaded');
+		expect(deps.whenWalletFlowIdle).toHaveBeenCalledTimes(2);
+	});
+
+	it('says, by kind only, why a failed chunk was not answered with a reload', async () => {
+		const current = makeDeps({ isBuildStale: vi.fn(() => Promise.resolve(false)) });
+		const unchecked = makeDeps({
+			isBuildStale: vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))),
+		});
+		const again = makeDeps({
+			storage: makeStorage({ [STALE_CHUNK_RELOAD_KEY]: String(1_000_000 - 2_000) }),
+		});
+		const noStorage = makeDeps({ storage: null });
+		const reloaded = makeDeps();
+
+		await handlePreloadError(makeEvent(), current);
+		await handlePreloadError(makeEvent(), unchecked);
+		await handlePreloadError(makeEvent(), again);
+		await handlePreloadError(makeEvent(), noStorage);
+		await handlePreloadError(makeEvent(), reloaded);
+
+		expect(current.reportOutcome).toHaveBeenCalledWith('current-build');
+		expect(unchecked.reportOutcome).toHaveBeenCalledWith('check-failed');
+		expect(again.reportOutcome).toHaveBeenCalledWith('reload-did-not-help');
+		expect(noStorage.reportOutcome).toHaveBeenCalledWith('no-storage');
+		expect(reloaded.reportOutcome).not.toHaveBeenCalled();
 	});
 
 	it('does not reload when the build cannot be checked', async () => {
@@ -425,25 +516,51 @@ describe('installStaleChunkReload with its own dependencies', () => {
 		expect(reload).not.toHaveBeenCalled();
 	});
 
-	it('asks nothing while the published wallet-flow flag is set', async () => {
+	it('asks nothing while the published wallet-flow flag is set, and asks once it clears', async () => {
 		addScript({ type: 'module', src: ENTRY });
+		fetchMock.mockResolvedValue(new Response(pageNaming('/assets/index-XyZ789.js')));
 		setWalletFlowBusy(true);
 
 		window.dispatchEvent(makeEvent());
 		await settled();
-
 		expect(fetchMock).not.toHaveBeenCalled();
 		expect(reload).not.toHaveBeenCalled();
+
+		setWalletFlowBusy(false);
+		await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+		expect(fetchMock).toHaveBeenCalledTimes(1);
 	});
 
-	it('asks nothing while the browser says it is offline', async () => {
+	it('asks nothing while the browser says it is offline, and asks once it is back', async () => {
 		addScript({ type: 'module', src: ENTRY });
-		vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+		fetchMock.mockResolvedValue(new Response(pageNaming(ENTRY)));
+		const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
 
 		window.dispatchEvent(makeEvent());
 		await settled();
-
 		expect(fetchMock).not.toHaveBeenCalled();
+
+		onLine.mockReturnValue(true);
+		window.dispatchEvent(new Event('online'));
+		await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+		await settled();
 		expect(reload).not.toHaveBeenCalled();
+	});
+
+	it('leaves a trace when handling a failure itself fails', async () => {
+		const addBreadcrumb = vi.spyOn(Sentry, 'addBreadcrumb');
+		addScript({ type: 'module', src: ENTRY });
+		fetchMock.mockResolvedValue(new Response(pageNaming('/assets/index-XyZ789.js')));
+		reload.mockImplementation(() => {
+			throw new Error('reload refused');
+		});
+
+		window.dispatchEvent(makeEvent());
+
+		await vi.waitFor(() =>
+			expect(addBreadcrumb).toHaveBeenCalledWith(
+				expect.objectContaining({ message: 'stale chunk: handling the failure failed' }),
+			),
+		);
 	});
 });
