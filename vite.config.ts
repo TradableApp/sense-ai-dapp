@@ -13,12 +13,8 @@ import { assertReasoningStreamConfig } from './src/config/reasoningStreamConfig'
 import { sentryReleaseFor } from './src/config/sentryRelease';
 import { assertLocalStoreConfig } from './src/lib/localStoreName';
 
-/**
- * The commit this build is made from: the one CI names, or the checkout's own. A machine with
- * no git, or a folder that is not a checkout, gives none, and the build then names no release.
- */
-function buildCommit(): string | undefined {
-	if (process.env.GITHUB_SHA) return process.env.GITHUB_SHA;
+/** The checkout's own commit; none on a machine with no git or in a folder that is not a checkout. */
+function checkoutCommit(): string | undefined {
 	try {
 		return execFileSync('git', ['rev-parse', 'HEAD'], {
 			cwd: __dirname,
@@ -28,6 +24,21 @@ function buildCommit(): string | undefined {
 	} catch {
 		return undefined;
 	}
+}
+
+/**
+ * The release this build names: from the commit CI builds, else from the checkout's own. With
+ * neither the build still goes through and names none, and says so: the page then sends no
+ * session and its errors are grouped under no release.
+ */
+function buildRelease(): string | undefined {
+	const release = sentryReleaseFor(process.env.GITHUB_SHA) ?? sentryReleaseFor(checkoutCommit());
+	if (release === undefined) {
+		console.warn(
+			'No Sentry release for this build: GITHUB_SHA names no commit and git gave none. The page will send no session.',
+		);
+	}
+	return release;
 }
 
 // https://vitejs.dev/config/
@@ -48,7 +59,7 @@ export default defineConfig(({ mode, isPreview }) => {
 		isProduction &&
 		Boolean(process.env.SENTRY_AUTH_TOKEN && process.env.SENTRY_ORG && process.env.SENTRY_PROJECT);
 
-	const sentryRelease = sentryReleaseFor(buildCommit());
+	const sentryRelease = buildRelease();
 
 	return {
 		// Read in `src/config/sentry.ts`. `null` when the commit is not known.

@@ -93,7 +93,7 @@ test.describe('App initialisation (T-INIT)', () => {
 		expect(viewport).toContain('width=');
 	});
 
-	test('T-INIT-06: Sentry session envelope fires within 5s of page load', async ({ page }) => {
+	test('T-INIT-06: Sentry session envelope fires within 10s of page load', async ({ page }) => {
 		test.skip(!process.env.VITE_SENTRY_DSN, 'Skipped: VITE_SENTRY_DSN not configured');
 
 		await injectMockWallet(page);
