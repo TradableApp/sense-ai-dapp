@@ -180,7 +180,7 @@ reads it when the file is loaded, so a missing or misspelt value stops the whole
 loading, and a value naming the other token fails the file on the on-chain symbol check. A
 missing or malformed variable fails once, by name, before any request.
 
-### Included in the `testnet` project (172 tests, 19 files)
+### Included in the `testnet` project (174 tests, 19 files)
 
 `smoke`, `ui`, `auth`, `chat`, `history`, `branching`, `cancel`, `metadata`, `search`,
 `versions`, `multi-device`, `live-sync`, `activity`, `graph`, `reasoning`, `live-reasoning`,
@@ -204,6 +204,15 @@ oracle) and `T-REASON-02` is testnet-skipped; `T-STUCK-01` and `T-PENDING-01` ar
 snapshots anywhere in the file), with `T-PLAN-13` testnet-skipped (see below). `multi-device` and `live-sync` claim their extra wallets through `freshAccountPool()` and release them in `afterEach` (the `fresh-account-release` guard forbids a direct `allocateFreshAccount()` in a spec). `cancel` stays included; it FAILED on both 2026-11-02 runs by design of the dApp, not the suite — the composer enabled Cancel only during the 3 s after the receipt, when the escrow still reverts `PromptNotCancellableYet`, and disabled it once the chain would allow it (hidden on localnet by `evm_increaseTime`; sense-ai-dapp #88). The composer now follows the escrow (`src/features/chat/cancelWindow.ts`: disabled with a countdown, then enabled until the answer lands) and `T-CANCEL-04` asserts that order; the Day-2 rerun is the testnet proof.
 
 **Waits.** No spec or page object waits for Playwright's `networkidle`: the live-state probe polls every block and Thirdweb and Sentry keep their own traffic up, so the network never idles and the wait times out with the page rendered (T-INIT-06..10 and T-UI-08 on the 2026-11-02 run day). `waitForAppShell(page)` (`e2e/helpers/app-ready.ts`) is the app-ready wait; the `no-networkidle` guard enforces it. Wait budgets are chain-aware (`e2e/helpers/budgets.ts`): localnet keeps the values the specs were written against, testnet states the acceptable experience on a public chain (own message 45 s, answer 180 s, indexed state 30 s, post-tx navigation 60 s, page load 90 s), sized from the run day where a submit → receipt took up to ~30 s and one answer passed 90 s. The page-load budget is Playwright's `navigationTimeout` (`page.goto` resolves on `load`, i.e. every sub-resource): on the 2026-11-09 run day the hosted build's 3 MB main bundle alone took 21 s during a Firebase Hosting throughput dip and `T-AUTH-05` timed out at the 30 s default; the `navigation-budget` guard keeps the config on the budget rather than a literal. A test that breaches a budget is a finding about the stack, not a retry. Known finding from that run: the user's own prompt renders only after the submit receipt (`T-CHAT-07` took 29 s on the first attempt), so on a slow block the composer shows nothing for the whole confirmation wait.
+
+`T-INIT-14` and `T-INIT-15` (`smoke`) need a built bundle, so they run against the hosted site and
+skip on the localnet's dev server, which loads modules one by one and raises no preload error. With
+service workers blocked for the two tests (a worker answers a chunk from its precache, past the
+page's routes), each opens a lazy public route inside the page with that route's chunk made to
+fail: `T-INIT-14` leaves the host's own answer to the build check and expects no reload, the crash
+screen and the same URL; `T-INIT-15` answers the build check with a page that names another entry
+script and expects exactly one reload, after which the route renders. Neither needs a wallet or
+moves funds.
 
 ### Resilience checks (`testnet-resilience` project)
 

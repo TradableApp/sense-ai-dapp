@@ -1,4 +1,4 @@
-import { test as base, expect } from '@playwright/test';
+import { test as base, expect, type Page } from '@playwright/test';
 
 import { injectMockWallet } from '../fixtures/mock-wallet';
 import { waitForAppShell } from '../helpers/app-ready';
@@ -103,10 +103,7 @@ test.describe('App initialisation (T-INIT)', () => {
 		await page.goto('/');
 		await waitForAppShell(page);
 
-		const sentryRequest = page.waitForRequest(
-			req => isSentryUrl(req.url()),
-			{ timeout: 10_000 },
-		);
+		const sentryRequest = page.waitForRequest(req => isSentryUrl(req.url()), { timeout: 10_000 });
 		await page.goto('/');
 		await sentryRequest;
 	});
@@ -223,6 +220,86 @@ test.describe('App initialisation (T-INIT)', () => {
 			() => window.getComputedStyle(document.body).backgroundColor,
 		);
 		expect(bgColor).not.toBe('rgba(0, 0, 0, 0)');
+	});
+});
+
+test.describe('A lazy chunk that fails to load (T-INIT)', () => {
+	// A service worker would answer the chunk from its precache, past the routes set here.
+	test.use({ serviceWorkers: 'block' });
+
+	const LAZY_CHUNK = '**/assets/PrivacyPolicyPage-*.js';
+	const BUILD_CHECK = (url: URL) => url.search === '?build-check';
+	const ANOTHER_BUILD_PAGE =
+		'<!doctype html><html lang="en"><body><div id="root"></div>' +
+		'<script type="module" crossorigin src="/assets/index-anotherBuild.js"></script></body></html>';
+	// How long a reload that should not happen is given to happen.
+	const NO_RELOAD_SETTLE_MS = 1_500;
+
+	/** Opens the lazy route inside the page, as a link would, with no document load. */
+	const openLazyRoute = (page: Page) =>
+		page.evaluate(() => {
+			window.history.pushState({}, '', '/privacy-policy');
+			window.dispatchEvent(new window.PopStateEvent('popstate'));
+		});
+
+	async function openBuiltApp(page: Page) {
+		await injectMockWallet(page);
+		await page.goto('/auth');
+		await waitForAppShell(page);
+		const isBuilt = await page.evaluate(
+			() => document.querySelector('script[type="module"][src^="/assets/"]') !== null,
+		);
+		test.skip(
+			!isBuilt,
+			'Skipped: the dev server loads modules one by one and raises no preload error',
+		);
+	}
+
+	test('T-INIT-14: a chunk that fails while the build is current does not reload the page', async ({
+		page,
+	}) => {
+		await openBuiltApp(page);
+		let loads = 0;
+		page.on('load', () => {
+			loads += 1;
+		});
+		await page.route(LAZY_CHUNK, route => route.abort('connectionclosed'));
+		const buildChecked = page.waitForResponse(response => BUILD_CHECK(new URL(response.url())));
+
+		await openLazyRoute(page);
+
+		expect((await buildChecked).ok()).toBe(true);
+		await expect(page.getByRole('heading', { name: /something went wrong/i })).toBeVisible();
+		await page.waitForTimeout(NO_RELOAD_SETTLE_MS);
+		expect(loads).toBe(0);
+		await expect(page).toHaveURL(/\/privacy-policy$/);
+	});
+
+	test('T-INIT-15: a chunk that is gone because the host serves another build reloads the page once', async ({
+		page,
+	}) => {
+		await openBuiltApp(page);
+		let loads = 0;
+		page.on('load', () => {
+			loads += 1;
+		});
+		let hasFailedOnce = false;
+		await page.route(LAZY_CHUNK, route => {
+			if (hasFailedOnce) return route.continue();
+			hasFailedOnce = true;
+			return route.abort('connectionclosed');
+		});
+		await page.route(BUILD_CHECK, route =>
+			route.fulfill({ contentType: 'text/html', body: ANOTHER_BUILD_PAGE }),
+		);
+
+		await openLazyRoute(page);
+
+		await expect.poll(() => loads).toBe(1);
+		await expect(page).toHaveURL(/\/privacy-policy$/);
+		await expect(page.getByRole('heading', { name: /something went wrong/i })).toBeHidden();
+		await page.waitForTimeout(NO_RELOAD_SETTLE_MS);
+		expect(loads).toBe(1);
 	});
 });
 
