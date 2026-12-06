@@ -141,3 +141,49 @@ describe('build configuration checks', () => {
 		expect(() => build({ isPreview: true })).not.toThrow();
 	});
 });
+
+// The release the page reports to Sentry under comes from the build, so a build made with no
+// Sentry upload settings still names one and its page loads send their sessions.
+describe('the release a build names', () => {
+	const COMMIT = '0123456789abcdef0123456789abcdef01234567';
+
+	beforeEach(() => {
+		vi.stubEnv('VITE_CHAIN_ID', '84532');
+		vi.stubEnv('VITE_AGENT_CONTRACT_ADDRESS', AGENT);
+		vi.stubEnv('VITE_FEE_TOKEN', 'SENSE');
+		vi.stubEnv('VITE_REASONING_STREAM_URL', '');
+		vi.stubEnv('VITE_REASONING_STREAM_MODE', '');
+		vi.stubEnv('SENTRY_AUTH_TOKEN', '');
+	});
+
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+
+	const definedRelease = (overrides: Partial<ConfigEnv> = {}) =>
+		build(overrides).define?.__SENTRY_RELEASE__;
+
+	it('is named after the commit CI builds, with no upload settings', () => {
+		vi.stubEnv('GITHUB_SHA', COMMIT);
+
+		expect(definedRelease()).toBe(JSON.stringify(`sense-ai-dapp@${COMMIT}`));
+	});
+
+	it("is named after the checkout's own commit when CI names none", () => {
+		vi.stubEnv('GITHUB_SHA', '');
+
+		expect(definedRelease()).toMatch(/^"sense-ai-dapp@[0-9a-f]{40}"$/);
+	});
+
+	it('is none for a value that is not a commit id', () => {
+		vi.stubEnv('GITHUB_SHA', 'refs/heads/main');
+
+		expect(definedRelease()).toBe('null');
+	});
+
+	it('is named by a dev server too', () => {
+		vi.stubEnv('GITHUB_SHA', COMMIT);
+
+		expect(definedRelease({ command: 'serve' })).toBe(JSON.stringify(`sense-ai-dapp@${COMMIT}`));
+	});
+});
