@@ -66,6 +66,24 @@ describe('rpc', () => {
 		expect(fetchMock).toHaveBeenCalledTimes(3);
 	});
 
+	it.each(['ConnectionClosed', 'ECONNRESET'])(
+		'retries a read whose connection was dropped mid-answer (code %s)',
+		async code => {
+			const fetchMock = vi
+				.fn()
+				.mockRejectedValueOnce(
+					Object.assign(new Error('The socket connection was closed unexpectedly.'), { code }),
+				)
+				.mockResolvedValueOnce(
+					new Response(JSON.stringify({ jsonrpc: '2.0', id: 2, result: '0x2a' })),
+				);
+			vi.stubGlobal('fetch', fetchMock);
+
+			await expect(rpc('eth_blockNumber', [], { sleep: async () => {} })).resolves.toBe('0x2a');
+			expect(fetchMock).toHaveBeenCalledTimes(2);
+		},
+	);
+
 	it('does not retry an error that is not a network failure', async () => {
 		const fetchMock = vi.fn().mockRejectedValue(new Error('unexpected'));
 		vi.stubGlobal('fetch', fetchMock);

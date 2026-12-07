@@ -342,7 +342,10 @@ class RpcHttpError extends Error {
  * sweep scripts run under Bun, which rejects with a plain Error carrying one of these, not with
  * Node's TypeError('fetch failed'). Read from Bun 1.3.14 on 2026-12-07: a host that does not
  * resolve and a refused port both give ConnectionRefused; FailedToOpenSocket is the code of
- * "Was there a typo in the url or port?", seen in the sweep of run 20261207T125744Z.
+ * "Was there a typo in the url or port?", seen in the sweep of run 20261207T125744Z. The last two
+ * were not seen in those runs: they are the codes Bun gives a connection that was open and then
+ * dropped, listed so a read cut off mid-answer is tried again too. A plain Error carrying one is
+ * not matched by the message rule below, which holds for a TypeError only.
  */
 const BUN_CONNECTION_CODES = new Set([
 	'ConnectionRefused',
