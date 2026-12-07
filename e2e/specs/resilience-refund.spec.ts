@@ -259,16 +259,21 @@ test.describe('Resilience — real 1 h refund through the dApp (R-REFUND-01)', (
 			// is not lost.
 			let { settled } = uiClaim;
 			let scriptClaims = 0;
+			// Every script claim that was mined, in order: the one that settled is named by the
+			// subgraph further down, and may be none of these (a claim that threw after it was sent).
+			const scriptClaimTxHashes: string[] = [];
 			if (!settled) {
 				const scriptClaim = await claimUntilSettled({
 					maxAttempts: REFUND_SCRIPT_CLAIMS,
 					isSettledNow: () => settledBy(0),
 					attempt: async () => {
-						evidence.fallbackRefundTxHash = await sendFrom({
-							from: owner,
-							to: ESCROW_ADDRESS,
-							data: processRefundCalldata(answerMessageId),
-						});
+						scriptClaimTxHashes.push(
+							await sendFrom({
+								from: owner,
+								to: ESCROW_ADDRESS,
+								data: processRefundCalldata(answerMessageId),
+							}),
+						);
 					},
 					isSettledAfterAttempt: () => settledBy(RESILIENCE_BUDGET.refundClickGraceMs),
 				});
@@ -277,6 +282,7 @@ test.describe('Resilience — real 1 h refund through the dApp (R-REFUND-01)', (
 				evidence.fallbackRefund = {
 					attempts: scriptClaim.attempts,
 					failures: scriptClaim.failures,
+					txHashes: scriptClaimTxHashes,
 				};
 				settled = scriptClaim.settled;
 			}
