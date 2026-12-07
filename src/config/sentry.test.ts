@@ -108,7 +108,36 @@ describe('scrubBreadcrumb', () => {
 describe('initSentry', () => {
 	afterEach(() => {
 		vi.unstubAllEnvs();
+		vi.unstubAllGlobals();
 		vi.clearAllMocks();
+	});
+
+	// Sentry sends a page load's session only for a build that names a release.
+	it("reports under the build's release", () => {
+		vi.stubEnv('VITE_SENTRY_DSN', 'https://public@sentry.example/1');
+		vi.stubGlobal('__SENTRY_RELEASE__', 'sense-ai-dapp@c8313ed');
+
+		initSentry();
+
+		expect(Sentry.init).toHaveBeenCalledWith(
+			expect.objectContaining({ release: 'sense-ai-dapp@c8313ed' }),
+		);
+	});
+
+	it.each([
+		['the build could not read its commit', null],
+		['the build defines none', undefined],
+	])('names no release when %s', (_label, defined) => {
+		vi.stubEnv('VITE_SENTRY_DSN', 'https://public@sentry.example/1');
+		if (defined !== undefined) vi.stubGlobal('__SENTRY_RELEASE__', defined);
+
+		initSentry();
+
+		// Left out, not set to nothing: the SDK then falls back to the release the upload
+		// plugin puts into the page, which an explicit `undefined` would replace.
+		const [options] = vi.mocked(Sentry.init).mock.calls[0] ?? [];
+		expect(options).toBeDefined();
+		expect(options).not.toHaveProperty('release');
 	});
 
 	it('scrubs every breadcrumb before it is kept', () => {

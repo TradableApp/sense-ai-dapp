@@ -4,7 +4,7 @@ import { injectMockWallet } from '../fixtures/mock-wallet';
 import { waitForAppShell } from '../helpers/app-ready';
 import { CHAIN, getChainConfig, isChainReachable, LIVE_STACK, redactUrl } from '../helpers/chain';
 import { GRAPH_NODE_ORIGIN, isGraphRunning } from '../helpers/graph';
-import { isSentryUrl } from '../helpers/sentryRequest';
+import { carriesSession, isSentryUrl } from '../helpers/sentryRequest';
 
 const test = base;
 
@@ -93,7 +93,7 @@ test.describe('App initialisation (T-INIT)', () => {
 		expect(viewport).toContain('width=');
 	});
 
-	test('T-INIT-06: Sentry session envelope fires within 5s of page load', async ({ page }) => {
+	test('T-INIT-06: Sentry session envelope fires within 10s of page load', async ({ page }) => {
 		test.skip(!process.env.VITE_SENTRY_DSN, 'Skipped: VITE_SENTRY_DSN not configured');
 
 		await injectMockWallet(page);
@@ -103,7 +103,12 @@ test.describe('App initialisation (T-INIT)', () => {
 		await page.goto('/');
 		await waitForAppShell(page);
 
-		const sentryRequest = page.waitForRequest(req => isSentryUrl(req.url()), { timeout: 10_000 });
+		// The session, not any report: a build that names no release sends no session, and the
+		// page load's transaction is only sent when it is sampled.
+		const sentryRequest = page.waitForRequest(
+			req => isSentryUrl(req.url()) && carriesSession(req.postData()),
+			{ timeout: 10_000 },
+		);
 		await page.goto('/');
 		await sentryRequest;
 	});

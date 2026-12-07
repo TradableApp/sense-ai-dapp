@@ -8,6 +8,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import viteConfig from '../../vite.config';
 
+// The build asks git for the checkout's commit, and hands the release to the upload plugin.
+// Both are replaced here, so these tests neither depend on the machine's git nor upload.
+const mocks = vi.hoisted(() => ({ execFileSync: vi.fn(), sentryVitePlugin: vi.fn() }));
+vi.mock('child_process', async importOriginal => ({
+	...(await importOriginal<typeof import('child_process')>()),
+	execFileSync: mocks.execFileSync,
+}));
+vi.mock('@sentry/vite-plugin', () => ({ sentryVitePlugin: mocks.sentryVitePlugin }));
+
+const CHECKOUT_COMMIT = 'fedcba9876543210fedcba9876543210fedcba98';
+
+beforeEach(() => {
+	mocks.execFileSync.mockReset();
+	mocks.execFileSync.mockReturnValue(`${CHECKOUT_COMMIT}\n`);
+	mocks.sentryVitePlugin.mockReset();
+});
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
 // A mode with no settings file of its own. The files Vite reads in every mode are still read,
 // but a value in the process environment wins over a file, an empty one included, so the
 // three settings stubbed below are the ones the configuration sees on any machine.
@@ -139,5 +160,107 @@ describe('build configuration checks', () => {
 		vi.stubEnv('VITE_FEE_TOKEN', '');
 
 		expect(() => build({ isPreview: true })).not.toThrow();
+	});
+});
+
+// The release the page reports to Sentry under comes from the build, so a build made with no
+// Sentry upload settings still names one and its page loads send their sessions.
+describe('the release a build names', () => {
+	const COMMIT = '0123456789abcdef0123456789abcdef01234567';
+
+	beforeEach(() => {
+		vi.stubEnv('VITE_CHAIN_ID', '84532');
+		vi.stubEnv('VITE_AGENT_CONTRACT_ADDRESS', AGENT);
+		vi.stubEnv('VITE_FEE_TOKEN', 'SENSE');
+		vi.stubEnv('VITE_REASONING_STREAM_URL', '');
+		vi.stubEnv('VITE_REASONING_STREAM_MODE', '');
+		vi.stubEnv('SENTRY_AUTH_TOKEN', '');
+	});
+
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+
+	const definedRelease = (overrides: Partial<ConfigEnv> = {}) =>
+		build(overrides).define?.__SENTRY_RELEASE__;
+	const gitFails = () =>
+		mocks.execFileSync.mockImplementation(() => {
+			throw new Error('not a git repository');
+		});
+
+	it('is named after the commit CI builds, with no upload settings', () => {
+		vi.stubEnv('GITHUB_SHA', COMMIT);
+
+		expect(definedRelease()).toBe(JSON.stringify(`sense-ai-dapp@${COMMIT}`));
+	});
+
+	it("is named after the checkout's own commit when CI names none", () => {
+		vi.stubEnv('GITHUB_SHA', '');
+		mocks.execFileSync.mockReturnValue(`${CHECKOUT_COMMIT}\n`);
+
+		expect(definedRelease()).toBe(JSON.stringify(`sense-ai-dapp@${CHECKOUT_COMMIT}`));
+	});
+
+	it("is named after the checkout's own commit when what CI names is not a commit id", () => {
+		vi.stubEnv('GITHUB_SHA', 'refs/heads/main');
+		mocks.execFileSync.mockReturnValue(`${CHECKOUT_COMMIT}\n`);
+
+		expect(definedRelease()).toBe(JSON.stringify(`sense-ai-dapp@${CHECKOUT_COMMIT}`));
+	});
+
+	it('is none, and the build says so, when no commit can be read', () => {
+		vi.stubEnv('GITHUB_SHA', '');
+		gitFails();
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+		expect(definedRelease()).toBe('null');
+		expect(warn).toHaveBeenCalledTimes(1);
+		expect(warn).toHaveBeenCalledWith(expect.stringContaining('Sentry release'));
+	});
+
+	it('says nothing when the release is named', () => {
+		vi.stubEnv('GITHUB_SHA', COMMIT);
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+		build();
+
+		expect(warn).not.toHaveBeenCalled();
+	});
+
+	it('is named by a dev server too', () => {
+		vi.stubEnv('GITHUB_SHA', COMMIT);
+
+		expect(definedRelease({ command: 'serve' })).toBe(JSON.stringify(`sense-ai-dapp@${COMMIT}`));
+	});
+
+	describe('given to the upload plugin', () => {
+		beforeEach(() => {
+			vi.stubEnv('SENTRY_AUTH_TOKEN', 'token-for-the-test');
+			vi.stubEnv('SENTRY_ORG', 'org');
+			vi.stubEnv('SENTRY_PROJECT', 'project');
+		});
+
+		it('is the name the page reports', () => {
+			vi.stubEnv('GITHUB_SHA', COMMIT);
+
+			build({ mode: 'testnet' });
+
+			expect(mocks.sentryVitePlugin).toHaveBeenCalledTimes(1);
+			expect(mocks.sentryVitePlugin).toHaveBeenCalledWith(
+				expect.objectContaining({ release: { name: `sense-ai-dapp@${COMMIT}` } }),
+			);
+		});
+
+		it('is left to the plugin when no commit can be read', () => {
+			vi.stubEnv('GITHUB_SHA', '');
+			gitFails();
+			vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+			build({ mode: 'testnet' });
+
+			const [options] = mocks.sentryVitePlugin.mock.calls[0] ?? [];
+			expect(options).toBeDefined();
+			expect(options).not.toHaveProperty('release');
+		});
 	});
 });
