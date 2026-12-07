@@ -147,6 +147,92 @@ describe('waitForChainTime', () => {
 	});
 });
 
+describe('waitForChainTime through a failed read', () => {
+	const networkDown = () => new TypeError('fetch failed');
+	const isTransient = (err: unknown) => err instanceof TypeError;
+
+	it('keeps waiting when a read fails for a reason the caller calls transient', async () => {
+		const reads: Array<number | Error> = [100, networkDown(), networkDown(), 130];
+		const sleeps: number[] = [];
+		let clock = 0;
+		const result = await waitForChainTime({
+			targetS: 125,
+			readChainTimeS: async () => {
+				const next = reads.shift() ?? 999;
+				if (next instanceof Error) throw next;
+				return next;
+			},
+			sleep: async ms => {
+				sleeps.push(ms);
+				clock += ms;
+			},
+			now: () => clock,
+			pollMs: 5_000,
+			timeoutMs: 600_000,
+			isTransient,
+		});
+		expect(result).toBe(130);
+		// One sleep after each of the three readings that did not end the wait.
+		expect(sleeps).toEqual([5_000, 5_000, 5_000]);
+	});
+
+	it('throws the read error once the deadline has passed', async () => {
+		let clock = 0;
+		await expect(
+			waitForChainTime({
+				targetS: 1_000_000,
+				readChainTimeS: async () => {
+					throw networkDown();
+				},
+				sleep: async ms => {
+					clock += ms;
+				},
+				now: () => clock,
+				pollMs: 10_000,
+				timeoutMs: 30_000,
+				isTransient,
+			}),
+		).rejects.toThrow(/fetch failed/);
+		// 0, 10, 20 and 30 s: the read at the deadline is the last.
+		expect(clock).toBe(30_000);
+	});
+
+	it('throws at once for an error the caller does not call transient', async () => {
+		await expect(
+			waitForChainTime({
+				targetS: 10,
+				readChainTimeS: async () => {
+					throw new Error('block is not known');
+				},
+				sleep: async () => {
+					throw new Error('must not sleep');
+				},
+				now: () => 0,
+				pollMs: 5_000,
+				timeoutMs: 600_000,
+				isTransient,
+			}),
+		).rejects.toThrow(/block is not known/);
+	});
+
+	it('throws at once for any read error when the caller names none as transient', async () => {
+		await expect(
+			waitForChainTime({
+				targetS: 10,
+				readChainTimeS: async () => {
+					throw networkDown();
+				},
+				sleep: async () => {
+					throw new Error('must not sleep');
+				},
+				now: () => 0,
+				pollMs: 5_000,
+				timeoutMs: 600_000,
+			}),
+		).rejects.toThrow(/fetch failed/);
+	});
+});
+
 describe('refundReadiness', () => {
 	const createdAtS = 1_000;
 	const refundTimeoutS = 3_600;

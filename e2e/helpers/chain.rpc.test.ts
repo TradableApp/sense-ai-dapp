@@ -40,6 +40,42 @@ describe('rpc', () => {
 		expect(fetchMock).toHaveBeenCalledTimes(3);
 	});
 
+	it('retries a read when the connection cannot be opened, as the script runtime reports it', async () => {
+		// The fund, key and sweep scripts run under Bun, whose fetch rejects with a plain Error
+		// carrying a code, not Node's TypeError('fetch failed').
+		const fetchMock = vi
+			.fn()
+			.mockRejectedValueOnce(
+				Object.assign(new Error('Unable to connect. Is the computer able to access the url?'), {
+					code: 'ConnectionRefused',
+				}),
+			)
+			.mockRejectedValueOnce(
+				Object.assign(new Error('Was there a typo in the url or port?'), {
+					code: 'FailedToOpenSocket',
+				}),
+			)
+			.mockResolvedValueOnce(
+				new Response(JSON.stringify({ jsonrpc: '2.0', id: 3, result: '0x2a' })),
+			);
+		vi.stubGlobal('fetch', fetchMock);
+
+		await expect(rpc('eth_getBalance', ['0x0', 'latest'], { sleep: async () => {} })).resolves.toBe(
+			'0x2a',
+		);
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+	});
+
+	it('does not retry an error that is not a network failure', async () => {
+		const fetchMock = vi.fn().mockRejectedValue(new Error('unexpected'));
+		vi.stubGlobal('fetch', fetchMock);
+
+		await expect(rpc('eth_getBalance', ['0x0', 'latest'], { sleep: async () => {} })).rejects.toThrow(
+			/unexpected/,
+		);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
 	it('never retries a transaction broadcast — a resend could double-spend', async () => {
 		const fetchMock = vi
 			.fn()
