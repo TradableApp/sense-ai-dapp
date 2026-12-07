@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import path from 'path';
 
 import { sentryVitePlugin } from '@sentry/vite-plugin';
@@ -9,7 +10,36 @@ import svgr from 'vite-plugin-svgr';
 
 import { assertFeeTokenConfig } from './src/config/feeTokenConfig';
 import { assertReasoningStreamConfig } from './src/config/reasoningStreamConfig';
+import { sentryReleaseFor } from './src/config/sentryRelease';
 import { assertLocalStoreConfig } from './src/lib/localStoreName';
+
+/** The checkout's own commit; none on a machine with no git or in a folder that is not a checkout. */
+function checkoutCommit(): string | undefined {
+	try {
+		return execFileSync('git', ['rev-parse', 'HEAD'], {
+			cwd: __dirname,
+			encoding: 'utf8',
+			stdio: ['ignore', 'pipe', 'ignore'],
+		});
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * The release this build names: from the commit CI builds, else from the checkout's own. With
+ * neither the build still goes through and names none, and says so: the page then sends no
+ * session and its errors are grouped under no release.
+ */
+function buildRelease(): string | undefined {
+	const release = sentryReleaseFor(process.env.GITHUB_SHA) ?? sentryReleaseFor(checkoutCommit());
+	if (release === undefined) {
+		console.warn(
+			'No Sentry release for this build: GITHUB_SHA names no commit and git gave none. The page will send no session.',
+		);
+	}
+	return release;
+}
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode, isPreview }) => {
@@ -29,7 +59,11 @@ export default defineConfig(({ mode, isPreview }) => {
 		isProduction &&
 		Boolean(process.env.SENTRY_AUTH_TOKEN && process.env.SENTRY_ORG && process.env.SENTRY_PROJECT);
 
+	const sentryRelease = buildRelease();
+
 	return {
+		// Read in `src/config/sentry.ts`. `null` when the commit is not known.
+		define: { __SENTRY_RELEASE__: JSON.stringify(sentryRelease ?? null) },
 		plugins: [
 			react(),
 			svgr(),
@@ -131,6 +165,8 @@ export default defineConfig(({ mode, isPreview }) => {
 						org: process.env.SENTRY_ORG,
 						project: process.env.SENTRY_PROJECT,
 						authToken: process.env.SENTRY_AUTH_TOKEN,
+						// The name the page reports, so the uploaded source maps belong to it.
+						...(sentryRelease !== undefined && { release: { name: sentryRelease } }),
 						sourcemaps: { filesToDeleteAfterUpload: ['./dist/**/*.map'] },
 						telemetry: false,
 				  })

@@ -59,6 +59,11 @@ export function scrubBreadcrumb(breadcrumb: Breadcrumb): Breadcrumb | null {
 	}
 }
 
+/** The release the build named (`vite.config.ts`), or none: the unit tests define none. */
+function buildRelease(): string | undefined {
+	return typeof __SENTRY_RELEASE__ === 'string' ? __SENTRY_RELEASE__ : undefined;
+}
+
 export function initSentry() {
 	const dsn = import.meta.env.VITE_SENTRY_DSN;
 	if (!dsn) return;
@@ -66,10 +71,14 @@ export function initSentry() {
 	const environment = import.meta.env.VITE_SENTRY_ENVIRONMENT ?? import.meta.env.MODE;
 	const tracesSampleRate = TRACE_RATES[environment] ?? 0.1;
 	const sampleRate = ERROR_RATES[environment] ?? 1.0;
+	const release = buildRelease();
 
 	Sentry.init({
 		dsn,
 		environment,
+		// A page load's session is sent only for a build that names its release. With none the
+		// option is left out, not set to nothing, so the SDK's own fallback still applies.
+		...(release !== undefined && { release }),
 		integrations: [
 			// Every performance mark and measure would become a span named after it; the live
 			// reasoning timing marks carry an answer id and are left out.
