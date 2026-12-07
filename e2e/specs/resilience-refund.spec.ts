@@ -3,7 +3,13 @@ import { REFUND_UNLOCK_MARGIN_MS } from '@/lib/refund';
 
 import { expect, test } from '../fixtures';
 import { BUDGET, RESILIENCE_BUDGET } from '../helpers/budgets';
-import { CHAIN, LIVE_STACK, LIVE_STACK_SKIP_REASON, sendFrom } from '../helpers/chain';
+import {
+	CHAIN,
+	isTransientRpcError,
+	LIVE_STACK,
+	LIVE_STACK_SKIP_REASON,
+	sendFrom,
+} from '../helpers/chain';
 import { ESCROW_ADDRESS, fundAndActivatePlan, TOKEN_ADDRESS } from '../helpers/contracts';
 import {
 	getActivities,
@@ -140,6 +146,7 @@ test.describe('Resilience — real 1 h refund through the dApp (R-REFUND-01)', (
 				readChainTimeS: latestChainTimeS,
 				sleep: sleepMs,
 				now: Date.now,
+				isTransient: isTransientRpcError,
 				pollMs: RESILIENCE_BUDGET.refundPollMs,
 				timeoutMs: RESILIENCE_BUDGET.refundTestTimeoutMs,
 			});

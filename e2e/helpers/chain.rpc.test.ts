@@ -70,9 +70,9 @@ describe('rpc', () => {
 		const fetchMock = vi.fn().mockRejectedValue(new Error('unexpected'));
 		vi.stubGlobal('fetch', fetchMock);
 
-		await expect(rpc('eth_getBalance', ['0x0', 'latest'], { sleep: async () => {} })).rejects.toThrow(
-			/unexpected/,
-		);
+		await expect(
+			rpc('eth_getBalance', ['0x0', 'latest'], { sleep: async () => {} }),
+		).rejects.toThrow(/unexpected/);
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 	});
 
