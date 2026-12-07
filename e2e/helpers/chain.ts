@@ -337,10 +337,29 @@ class RpcHttpError extends Error {
 	}
 }
 
+/**
+ * How Bun's fetch names a connection it could not open or keep (`error.code`). The fund, key and
+ * sweep scripts run under Bun, which rejects with a plain Error carrying one of these, not with
+ * Node's TypeError('fetch failed'). Read from Bun 1.3.14 on 2026-12-07: a host that does not
+ * resolve and a refused port both give ConnectionRefused; FailedToOpenSocket is the code of
+ * "Was there a typo in the url or port?", seen in the sweep of run 20261207T125744Z. The last two
+ * were not seen in those runs: they are the codes Bun gives a connection that was open and then
+ * dropped, listed so a read cut off mid-answer is tried again too. A plain Error carrying one is
+ * not matched by the message rule below, which holds for a TypeError only.
+ */
+const BUN_CONNECTION_CODES = new Set([
+	'ConnectionRefused',
+	'FailedToOpenSocket',
+	'ConnectionClosed',
+	'ECONNRESET',
+]);
+
 /** Network failures and provider-side refusals that a repeat can cure. */
-function isTransientRpcError(err: unknown): boolean {
+export function isTransientRpcError(err: unknown): boolean {
 	if (err instanceof RpcHttpError) return err.status === 429 || err.status >= 500;
 	if (!(err instanceof Error)) return false;
+	const { code } = err as Error & { code?: unknown };
+	if (typeof code === 'string' && BUN_CONNECTION_CODES.has(code)) return true;
 	// AbortSignal.timeout → TimeoutError. A dropped socket surfaces as a TypeError whose message
 	// names the network ('fetch failed', 'Failed to fetch', ECONNRESET…); a programming TypeError
 	// ('Cannot read properties of undefined') must NOT be retried, or the developer reads the same
@@ -428,6 +447,12 @@ export interface SendFromRequest {
 	to: string;
 	data?: `0x${string}`;
 	value?: bigint;
+	/**
+	 * Testnet only: sign with this nonce instead of the signer's own count. The sweep reads the
+	 * node's pending count for each transfer, since the signer's count moves on after a broadcast
+	 * that never reached the node.
+	 */
+	nonce?: number;
 	/** Testnet only: explicit limits so a sweep's fee arithmetic is an upper bound. */
 	gas?: bigint;
 	maxFeePerGas?: bigint;

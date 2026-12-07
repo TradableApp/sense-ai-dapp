@@ -172,6 +172,14 @@ export interface SweepPlan {
 	ethAmountWei: bigint;
 }
 
+/** The account cannot pay for its own sweep. Trying again changes nothing: it needs a top-up. */
+export class SweepNotAffordableError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = 'SweepNotAffordableError';
+	}
+}
+
 /**
  * Token first (its gas comes out of the ETH), then every wei the two fees leave behind. ETH
  * that cannot pay for its own transfer is dust and stays (the runner's dust ceiling tolerates
@@ -187,7 +195,7 @@ export function planSweep(p: SweepParams): SweepPlan {
 	const sendToken = p.tokenBalanceWei > 0n;
 	const tokenFee = sendToken ? p.tokenTransferGas * p.gasPriceWei + l1Fee : 0n;
 	if (sendToken && p.ethBalanceWei < tokenFee) {
-		throw new Error(
+		throw new SweepNotAffordableError(
 			`sweep: account holds token but not enough ETH to pay for the token transfer ` +
 				`(${formatEth(p.ethBalanceWei)} < ${formatEth(tokenFee)}) — top it up, then sweep again`,
 		);

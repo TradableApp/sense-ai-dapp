@@ -1,6 +1,12 @@
 import { expect, test } from '../fixtures';
 import { BUDGET, RESILIENCE_BUDGET } from '../helpers/budgets';
-import { CHAIN, LIVE_STACK, LIVE_STACK_SKIP_REASON, sendFrom } from '../helpers/chain';
+import {
+	CHAIN,
+	isTransientRpcError,
+	LIVE_STACK,
+	LIVE_STACK_SKIP_REASON,
+	sendFrom,
+} from '../helpers/chain';
 import { ESCROW_ADDRESS, PLAN_ALLOWANCE, TOKEN_ADDRESS } from '../helpers/contracts';
 import { waitForGraph } from '../helpers/graph';
 import { fundFeeToken } from '../helpers/hardhat';
@@ -89,6 +95,7 @@ test.describe('Resilience — spending-limit expiry on testnet (R-EXPIRY-01)', (
 				readChainTimeS: latestChainTimeS,
 				sleep: sleepMs,
 				now: Date.now,
+				isTransient: isTransientRpcError,
 				pollMs: RESILIENCE_BUDGET.chainTimePollMs,
 				timeoutMs: RESILIENCE_BUDGET.expiryTestTimeoutMs,
 			});

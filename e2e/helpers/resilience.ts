@@ -100,11 +100,19 @@ export interface WaitForChainTimeOptions {
 	now: () => number;
 	pollMs: number;
 	timeoutMs: number;
+	/**
+	 * Which failed reads are waited out (a connection that dropped for a moment). The wait can
+	 * last an hour, and one failed read must not end it. With none given, every failed read ends
+	 * the wait at once.
+	 */
+	isTransient?: (_err: unknown) => boolean;
 }
 
 /**
  * Wait until CHAIN time reaches `targetS`. The wall clock only sets the deadline; the condition
  * is always the latest block timestamp, because the contract checks block time, not Date.now().
+ * A read that fails for a reason `isTransient` accepts is tried again after `pollMs`, until the
+ * deadline, when its error is thrown.
  */
 export async function waitForChainTime({
 	targetS,
@@ -113,15 +121,58 @@ export async function waitForChainTime({
 	now,
 	pollMs,
 	timeoutMs,
+	isTransient,
 }: WaitForChainTimeOptions): Promise<number> {
 	const started = now();
+	const isPastDeadline = () => now() - started >= timeoutMs;
 	for (;;) {
-		const chainTimeS = await readChainTimeS();
-		if (chainTimeS >= targetS) return chainTimeS;
-		if (now() - started >= timeoutMs) {
-			throw new Error(
-				`chain time ${chainTimeS} s did not reach target ${targetS} s within ${timeoutMs} ms`,
-			);
+		let chainTimeS: number | undefined;
+		try {
+			chainTimeS = await readChainTimeS();
+		} catch (err) {
+			if (!isTransient?.(err) || isPastDeadline()) throw err;
+		}
+		if (chainTimeS !== undefined) {
+			if (chainTimeS >= targetS) return chainTimeS;
+			if (isPastDeadline()) {
+				throw new Error(
+					`chain time ${chainTimeS} s did not reach target ${targetS} s within ${timeoutMs} ms`,
+				);
+			}
+		}
+		await sleep(pollMs);
+	}
+}
+
+export interface ReadThroughOutageOptions<T> {
+	read: () => Promise<T>;
+	/** Which failures are waited out. Any other is thrown at once. */
+	isTransient: (_err: unknown) => boolean;
+	sleep: (_ms: number) => Promise<void>;
+	now: () => number;
+	pollMs: number;
+	/** How long failures are waited out before the last one is thrown. */
+	timeoutMs: number;
+}
+
+/**
+ * One reading, tried again while the connection is down. For a read made after a wait that
+ * cannot be had again (the refund hour): one failed read there must not lose the hour.
+ */
+export async function readThroughOutage<T>({
+	read,
+	isTransient,
+	sleep,
+	now,
+	pollMs,
+	timeoutMs,
+}: ReadThroughOutageOptions<T>): Promise<T> {
+	const started = now();
+	for (;;) {
+		try {
+			return await read();
+		} catch (err) {
+			if (!isTransient(err) || now() - started >= timeoutMs) throw err;
 		}
 		await sleep(pollMs);
 	}

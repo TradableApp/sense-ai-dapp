@@ -13,6 +13,7 @@ import {
 	parseAccountsFile,
 	planFunding,
 	planSweep,
+	SweepNotAffordableError,
 } from './accounts';
 
 const SEED_A = '11'.repeat(32);
@@ -196,6 +197,12 @@ describe('planSweep', () => {
 	// Base is an OP-stack L2: every transaction also pays an L1 data fee the node adds to the
 	// L2 gas cost. Observed on Base Sepolia 2026-10-28: a sweep planned to the wei failed with
 	// "insufficient funds … have 499559231865333 want 499559240000000" — 8,134,667 wei of L1 fee.
+	it('names the refusal, so the sweep does not try an account again that no repeat can cure', () => {
+		expect(() => planSweep({ ...params, ethBalanceWei: 1n, tokenBalanceWei: 10n ** 18n })).toThrow(
+			SweepNotAffordableError,
+		);
+	});
+
 	it('reserves the L1 data fee for EACH transaction on an OP-stack chain', () => {
 		const ethBalanceWei = 10n ** 15n;
 		const l1FeePerTxWei = 8_134_667n;

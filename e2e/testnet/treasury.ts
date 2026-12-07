@@ -77,6 +77,11 @@ export async function tokenBalance(address: string): Promise<bigint> {
 	return BigInt(result);
 }
 
+/** The node's count of `address`'s transactions, pending ones included: the next nonce to sign. */
+export async function pendingNonce(address: string): Promise<number> {
+	return Number(BigInt((await rpc('eth_getTransactionCount', [address, 'pending'])) as string));
+}
+
 export async function gasPrice(): Promise<bigint> {
 	return BigInt((await rpc('eth_gasPrice')) as string);
 }
@@ -150,6 +155,8 @@ export async function fundAccount(
  * Return an account's fee token and ETH to the treasury. The account pays its own gas, with fee
  * caps fixed up front so the plan's residue bound holds. Throws (does not skip) when the token
  * cannot be moved, because a stranded token balance is the failure the sweep exists to prevent.
+ * Each transfer is signed with the node's pending count read just before it, so an attempt after
+ * one whose broadcast never reached the node signs the same nonce again, not the next one.
  */
 export async function sweepAccount(address: string): Promise<SweepPlan> {
 	const { treasuryAddress, tokenAddress } = testnetConfig();
@@ -173,6 +180,7 @@ export async function sweepAccount(address: string): Promise<SweepPlan> {
 			to: tokenAddress,
 			data: tokenTransferData(treasuryAddress, tokenWei),
 			gas: TOKEN_TRANSFER_GAS,
+			nonce: await pendingNonce(address),
 			...fees,
 		});
 	}
@@ -181,7 +189,14 @@ export async function sweepAccount(address: string): Promise<SweepPlan> {
 		const left = await ethBalance(address);
 		const value = left - ETH_TRANSFER_GAS * price - l1FeePerTxWei;
 		if (value > 0n) {
-			await sendFrom({ from: address, to: treasuryAddress, value, gas: ETH_TRANSFER_GAS, ...fees });
+			await sendFrom({
+				from: address,
+				to: treasuryAddress,
+				value,
+				gas: ETH_TRANSFER_GAS,
+				nonce: await pendingNonce(address),
+				...fees,
+			});
 		}
 	}
 	return plan;

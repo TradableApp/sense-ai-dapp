@@ -86,6 +86,7 @@ export async function sendSigned(req: SendFromRequest): Promise<Hex> {
 		data: req.data,
 		value: req.value,
 		gas: req.gas,
+		nonce: req.nonce,
 		maxFeePerGas: req.maxFeePerGas,
 		maxPriorityFeePerGas: req.maxPriorityFeePerGas,
 	});
