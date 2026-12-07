@@ -300,25 +300,26 @@ test.describe('Live reasoning stream (T-STREAM)', () => {
 		await watchLiveView(freshPage);
 
 		const liveSteps = freshPage.getByTestId('live-reasoning').getByTestId('reasoning-step');
-		if (CHAIN === 'testnet') {
-			// A real question a real oracle researches; its steps are its own.
-			await freshChatPage.sendPrompt(
-				'What drove Bitcoin price momentum this week? Cite your sources.',
-			);
-			// The live view exists only while the answer has no stored content (AssistantReasoning
-			// shows live steps only while thinking), so a visible live step is a step seen while the
-			// answer was awaited.
-			await expect(
-				liveSteps.first(),
-				'a live step: is the stream address set in the hosted build?',
-			).toBeVisible({ timeout: BUDGET.answerMs });
-		} else {
-			// Steps 2 s apart (step 1 at ~2 s, step 2 at ~4 s after the oracle opens the job), then the
-			// answer held 6 s: both steps are on screen for at least ~6 s before the answer can be
-			// uploaded, submitted and synced.
-			await freshChatPage.sendPrompt(
-				'Explain recent BTC momentum __E2E_REASONING__ __E2E_STEP_MS__:2000 __E2E_DELAY_MS__:6000',
-			);
+		// A real question a real oracle researches on testnet; its steps are its own. On the
+		// localnet, steps 2 s apart (step 1 at ~2 s, step 2 at ~4 s after the oracle opens the job),
+		// then the answer held 6 s: both steps are on screen for at least ~6 s before the answer
+		// can be uploaded, submitted and synced.
+		await freshChatPage.sendPrompt(
+			CHAIN === 'testnet'
+				? 'What drove Bitcoin price momentum this week? Cite your sources.'
+				: 'Explain recent BTC momentum __E2E_REASONING__ __E2E_STEP_MS__:2000 __E2E_DELAY_MS__:6000',
+		);
+		// The clock for the two readings below starts when Send was pressed.
+		const sentAt = Date.now();
+		// The live view exists only while the answer has no stored content (AssistantReasoning
+		// shows live steps only while thinking), so a visible live step is a step seen while the
+		// answer was awaited.
+		await expect(
+			liveSteps.first(),
+			'a live step: is the stream address set in the hosted build?',
+		).toBeVisible({ timeout: BUDGET.answerMs });
+		const firstStepMs = Date.now() - sentAt;
+		if (CHAIN !== 'testnet') {
 			await expect(liveSteps).toHaveCount(MOCK_STEP_TITLES.length, { timeout: BUDGET.answerMs });
 			// Each live step typed out in full: the descriptions shown while the answer is awaited.
 			await expect(liveSteps.locator('p')).toHaveText(MOCK_STEP_DESCRIPTIONS, {
@@ -329,7 +330,13 @@ test.describe('Live reasoning stream (T-STREAM)', () => {
 		// The stored answer lands on the same page and the live view goes.
 		await expect(freshChatPage.assistantMessages).toHaveCount(1, { timeout: BUDGET.answerMs });
 		await expect(freshChatPage.regenerateButton).toBeVisible({ timeout: BUDGET.answerMs });
+		const storedAnswerMs = Date.now() - sentAt;
 		await expect(freshPage.getByTestId('live-reasoning')).toHaveCount(0);
+		// A reading for the run's record, not a check: how long after Send the first live step and
+		// the stored answer were on screen (read by this process, so to the nearest poll).
+		const timing = `first live step ${firstStepMs} ms and stored answer ${storedAnswerMs} ms after Send, on ${CHAIN}`;
+		test.info().annotations.push({ type: 'live-first-step', description: timing });
+		console.log(`[T-STREAM-01] ${timing}`);
 
 		const shown = lastShown(await liveSnapshots(freshPage));
 		expect(shown, 'live steps were recorded').toBeDefined();
