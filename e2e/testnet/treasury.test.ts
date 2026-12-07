@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { appendAccountsFile, sweepAccount, TOKEN_PER_ACCOUNT_WEI } from './treasury';
 import type { TestnetConfig } from '../helpers/chain';
 
-type Tx = { to: string; data?: `0x${string}`; value?: bigint };
+type Tx = { to: string; data?: `0x${string}`; value?: bigint; nonce?: number };
 
 const TOKEN = '0xD77FF82e661C3838a59ea78bbF31F8c4c2BD8A80';
 const TREASURY = '0xA0AbBe63967f1EDF753Ad7557904Ef1410179c6B';
@@ -36,9 +36,16 @@ const cfg: TestnetConfig = {
 
 /** Token balance answers, consumed one per `balanceOf` read — a second read sees the next one. */
 const tokenReads: bigint[] = [];
+/** The node's pending transaction count, one answer per read, and what each read asked. */
+const pendingNonces: number[] = [];
+const nonceReads: unknown[][] = [];
 const rpc = vi.fn(async (method: string, params: unknown[] = []) => {
 	if (method === 'eth_gasPrice') return hex(5_000_000n);
 	if (method === 'eth_getBalance') return hex(5n * 10n ** 14n);
+	if (method === 'eth_getTransactionCount') {
+		nonceReads.push(params as unknown[]);
+		return hex(BigInt(pendingNonces.shift() ?? 0));
+	}
 	if (method === 'eth_call') {
 		const { to } = params[0] as { to: string };
 		if (to.toLowerCase() === GAS_PRICE_ORACLE) return word(15_600_000n);
@@ -65,6 +72,8 @@ describe('sweepAccount', () => {
 		rpc.mockClear();
 		sendFrom.mockClear();
 		tokenReads.length = 0;
+		pendingNonces.length = 0;
+		nonceReads.length = 0;
 	});
 
 	it('transfers the token balance it planned with — one read, not a second one that may differ', async () => {
@@ -94,6 +103,43 @@ describe('sweepAccount', () => {
 
 		expect(plan.sendToken).toBe(false);
 		expect(tokenTransfers()).toEqual([]);
+	});
+});
+
+describe('sweepAccount nonces', () => {
+	beforeEach(() => {
+		rpc.mockClear();
+		sendFrom.mockClear();
+		tokenReads.length = 0;
+		pendingNonces.length = 0;
+		nonceReads.length = 0;
+	});
+
+	it("signs each transfer with the node's pending count, read just before it", async () => {
+		// A signer that counts its own sends moves on after a broadcast that never reached the
+		// node, and the next attempt is then signed one nonce too high and never mined. The node
+		// is asked each time instead: 7 before the token transfer, 8 once that one is mined.
+		tokenReads.push(TOKEN_PER_ACCOUNT_WEI);
+		pendingNonces.push(7, 8);
+
+		await sweepAccount(ACCOUNT);
+
+		expect(sendFrom.mock.calls.map(([tx]) => tx.nonce)).toEqual([7, 8]);
+		expect(nonceReads).toEqual([
+			[ACCOUNT, 'pending'],
+			[ACCOUNT, 'pending'],
+		]);
+	});
+
+	it('signs a second attempt with the same nonce when the first never reached the node', async () => {
+		tokenReads.push(TOKEN_PER_ACCOUNT_WEI, TOKEN_PER_ACCOUNT_WEI);
+		pendingNonces.push(7, 7, 8);
+		sendFrom.mockRejectedValueOnce(new Error('Unable to connect'));
+
+		await expect(sweepAccount(ACCOUNT)).rejects.toThrow(/Unable to connect/);
+		await sweepAccount(ACCOUNT);
+
+		expect(sendFrom.mock.calls.map(([tx]) => tx.nonce)).toEqual([7, 7, 8]);
 	});
 });
 

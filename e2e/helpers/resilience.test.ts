@@ -32,6 +32,7 @@ import {
 	refundReadiness,
 	refundTimeoutCalldata,
 	setSpendingLimitCalldata,
+	readThroughOutage,
 	waitForChainTime,
 	writeResilienceEvidence,
 } from './resilience';
@@ -230,6 +231,67 @@ describe('waitForChainTime through a failed read', () => {
 				timeoutMs: 600_000,
 			}),
 		).rejects.toThrow(/fetch failed/);
+	});
+});
+
+describe('readThroughOutage', () => {
+	const isTransient = (err: unknown) => err instanceof TypeError;
+
+	it('gives the first reading that succeeds, waiting between failed ones', async () => {
+		const reads: Array<number | Error> = [new TypeError('fetch failed'), 42];
+		const sleeps: number[] = [];
+		const result = await readThroughOutage({
+			read: async () => {
+				const next = reads.shift() ?? 0;
+				if (next instanceof Error) throw next;
+				return next;
+			},
+			isTransient,
+			sleep: async ms => {
+				sleeps.push(ms);
+			},
+			now: () => 0,
+			pollMs: 1_000,
+			timeoutMs: 60_000,
+		});
+		expect(result).toBe(42);
+		expect(sleeps).toEqual([1_000]);
+	});
+
+	it('throws at once for a failure that is not transient', async () => {
+		await expect(
+			readThroughOutage({
+				read: async () => {
+					throw new Error('block is not known');
+				},
+				isTransient,
+				sleep: async () => {
+					throw new Error('must not sleep');
+				},
+				now: () => 0,
+				pollMs: 1_000,
+				timeoutMs: 60_000,
+			}),
+		).rejects.toThrow(/block is not known/);
+	});
+
+	it('throws the last failure once the time allowed has passed', async () => {
+		let clock = 0;
+		await expect(
+			readThroughOutage({
+				read: async () => {
+					throw new TypeError('fetch failed');
+				},
+				isTransient,
+				sleep: async ms => {
+					clock += ms;
+				},
+				now: () => clock,
+				pollMs: 1_000,
+				timeoutMs: 3_000,
+			}),
+		).rejects.toThrow(/fetch failed/);
+		expect(clock).toBe(3_000);
 	});
 });
 

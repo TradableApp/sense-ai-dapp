@@ -64,6 +64,28 @@ describe('sweepInRounds', () => {
 		expect(result.failed).toEqual([{ address: A, reason: `attempt ${SWEEP_ROUNDS}` }]);
 	});
 
+	it('does not try an account again when its failure is one no repeat can cure', async () => {
+		let calls = 0;
+		const result = await sweepInRounds({
+			addresses: [A, B],
+			sweep: async address => {
+				if (address === A) {
+					calls += 1;
+					throw new RangeError('not enough ETH to pay for the token transfer');
+				}
+			},
+			sleep: async () => {
+				throw new Error('must not sleep');
+			},
+			isPermanent: err => err instanceof RangeError,
+		});
+		expect(calls).toBe(1);
+		expect(result).toEqual({
+			swept: [B],
+			failed: [{ address: A, reason: 'not enough ETH to pay for the token transfer' }],
+		});
+	});
+
 	it('reports each failed attempt as it happens', async () => {
 		const notes: string[] = [];
 		let first = true;
