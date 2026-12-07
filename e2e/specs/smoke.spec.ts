@@ -1,4 +1,4 @@
-import { test as base, expect } from '@playwright/test';
+import { test as base, expect, type Page } from '@playwright/test';
 
 import { injectMockWallet } from '../fixtures/mock-wallet';
 import { waitForAppShell } from '../helpers/app-ready';
@@ -225,6 +225,109 @@ test.describe('App initialisation (T-INIT)', () => {
 			() => window.getComputedStyle(document.body).backgroundColor,
 		);
 		expect(bgColor).not.toBe('rgba(0, 0, 0, 0)');
+	});
+});
+
+test.describe('A lazy chunk that fails to load (T-INIT)', () => {
+	// A service worker would answer the chunk from its precache, past the routes set here.
+	test.use({ serviceWorkers: 'block' });
+
+	const LAZY_CHUNK = '**/assets/PrivacyPolicyPage-*.js';
+	const BUILD_CHECK = (url: URL) => url.search === '?build-check';
+	const ANOTHER_BUILD_PAGE =
+		'<!doctype html><html lang="en"><body><div id="root"></div>' +
+		'<script type="module" crossorigin src="/assets/index-anotherBuild.js"></script></body></html>';
+	// How long a reload that should not happen is given to happen.
+	const NO_RELOAD_SETTLE_MS = 1_500;
+	// A full load of the hosted bundle, which has taken over 20 s on a run day.
+	const RELOAD_BUDGET_MS = 60_000;
+
+	/** Opens the lazy route inside the page, as a link would, with no document load. */
+	const openLazyRoute = (page: Page) =>
+		page.evaluate(() => {
+			window.history.pushState({}, '', '/privacy-policy');
+			window.dispatchEvent(new window.PopStateEvent('popstate'));
+		});
+
+	async function openBuiltApp(page: Page) {
+		await injectMockWallet(page);
+		await page.goto('/auth');
+		await waitForAppShell(page);
+		const isBuilt = await page.evaluate(
+			() => document.querySelector('script[type="module"][src^="/assets/"]') !== null,
+		);
+		test.skip(
+			!isBuilt,
+			'Skipped: the dev server loads modules one by one and raises no preload error',
+		);
+	}
+
+	/** A value on `window` that only a new document removes: a reload, at the moment it starts. */
+	const markDocument = (page: Page) =>
+		page.evaluate(() => {
+			(window as unknown as { keptSinceTheChunkFailed?: boolean }).keptSinceTheChunkFailed = true;
+		});
+	const isSameDocument = (page: Page) =>
+		page
+			.evaluate(
+				() =>
+					(window as unknown as { keptSinceTheChunkFailed?: boolean }).keptSinceTheChunkFailed ===
+					true,
+			)
+			// A document being replaced has no context to answer in: that is a reload too.
+			.catch(() => false);
+
+	test('T-INIT-14: a chunk that fails while the build is current does not reload the page', async ({
+		page,
+	}) => {
+		await openBuiltApp(page);
+		await markDocument(page);
+		await page.route(LAZY_CHUNK, route => route.abort('connectionclosed'));
+		const buildChecked = page.waitForResponse(response => BUILD_CHECK(new URL(response.url())));
+
+		await openLazyRoute(page);
+
+		// The decision is made once the check's body has been read, so wait for the body.
+		const check = await buildChecked;
+		expect(check.ok()).toBe(true);
+		expect(check.fromServiceWorker()).toBe(false);
+		await check.finished();
+		await expect(page.getByRole('heading', { name: /something went wrong/i })).toBeVisible();
+		await page.waitForTimeout(NO_RELOAD_SETTLE_MS);
+		expect(await isSameDocument(page)).toBe(true);
+		await expect(page).toHaveURL(/\/privacy-policy$/);
+	});
+
+	test('T-INIT-15: a chunk that is gone because the host serves another build reloads the page once', async ({
+		page,
+	}) => {
+		await openBuiltApp(page);
+		await markDocument(page);
+		let documentLoads = 0;
+		page.on('request', request => {
+			if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+				documentLoads += 1;
+			}
+		});
+		let chunkRequests = 0;
+		await page.route(LAZY_CHUNK, route => {
+			chunkRequests += 1;
+			return chunkRequests === 1 ? route.abort('connectionclosed') : route.continue();
+		});
+		await page.route(BUILD_CHECK, route =>
+			route.fulfill({ contentType: 'text/html', body: ANOTHER_BUILD_PAGE }),
+		);
+
+		await openLazyRoute(page);
+
+		// The reload is a full load of the hosted bundle, so it gets a page load's budget.
+		await expect.poll(() => isSameDocument(page), { timeout: RELOAD_BUDGET_MS }).toBe(false);
+		await expect(page.getByRole('link', { name: 'Return to App' })).toBeVisible({
+			timeout: RELOAD_BUDGET_MS,
+		});
+		await expect(page).toHaveURL(/\/privacy-policy$/);
+		expect(chunkRequests).toBe(2);
+		expect(documentLoads).toBe(1);
 	});
 });
 

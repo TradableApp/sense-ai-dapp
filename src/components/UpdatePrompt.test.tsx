@@ -3,6 +3,7 @@ import { cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import UpdatePrompt, { UPDATE_TOAST_ID } from '@/components/UpdatePrompt';
+import { isWalletFlowBusy, setWalletFlowBusy } from '@/lib/walletFlowBusy';
 
 type ToastOptions = {
 	id?: string | number;
@@ -89,6 +90,7 @@ const lastToastOptions = (): ToastOptions => {
 
 beforeEach(() => {
 	sw.needRefresh = false;
+	setWalletFlowBusy(false);
 	session.status = 'ready';
 	vi.clearAllMocks();
 	Object.defineProperty(window, 'location', {
@@ -215,5 +217,35 @@ describe('UpdatePrompt', () => {
 
 		options?.action?.onClick();
 		expect(reloadSpy).toHaveBeenCalledTimes(1);
+	});
+
+	it('says a wallet flow is under way while a mutation is pending, for the stale-build reload', async () => {
+		const client = new QueryClient();
+		expect(isWalletFlowBusy()).toBe(false);
+		const finish = startPendingMutation(client);
+		renderPrompt(client);
+		await waitFor(() => expect(isWalletFlowBusy()).toBe(true));
+
+		finish();
+		await waitFor(() => expect(isWalletFlowBusy()).toBe(false));
+	});
+
+	it('says a wallet flow is under way while the session key signature is being requested', () => {
+		session.status = 'deriving';
+		const { rerender } = renderPrompt();
+		expect(isWalletFlowBusy()).toBe(true);
+
+		session.status = 'ready';
+		rerender();
+		expect(isWalletFlowBusy()).toBe(false);
+	});
+
+	it('stops saying so when it unmounts', () => {
+		session.status = 'deriving';
+		renderPrompt();
+		expect(isWalletFlowBusy()).toBe(true);
+
+		cleanup();
+		expect(isWalletFlowBusy()).toBe(false);
 	});
 });

@@ -26,8 +26,9 @@ import './index.css';
 // Initialize Sentry before render
 initSentry();
 
-// Recover from stale hashed chunks after a deploy (one guarded reload) before any lazy
-// route can fail — after Sentry so the breadcrumb lands in the right session.
+// Recover from stale hashed chunks after a deploy (one guarded reload, only when the site
+// serves another build) before any lazy route can fail; after Sentry so the breadcrumb lands
+// in the right session.
 installStaleChunkReload();
 
 // Initialize PostHog before render

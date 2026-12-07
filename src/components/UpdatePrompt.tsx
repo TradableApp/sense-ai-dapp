@@ -7,6 +7,7 @@ import { useRegisterSW } from 'virtual:pwa-register/react';
 import { toast } from '@/components/ui/sonner';
 import { useSession } from '@/features/auth/SessionProvider';
 import { decideUpdatePrompt } from '@/lib/updatePrompt';
+import { setWalletFlowBusy } from '@/lib/walletFlowBusy';
 
 /** Fixed toast id: re-issuing with the same id updates in place instead of stacking. */
 export const UPDATE_TOAST_ID = 'app-update';
@@ -22,6 +23,9 @@ const breadcrumb = (message: string, data?: Record<string, unknown>) =>
  * user clicks Reload — and the offer is withheld, or withdrawn, while a wallet flow is in
  * flight, because a reload then aborts the signature and strands the user on /auth.
  *
+ * It also publishes whether a wallet flow is in flight (`walletFlowBusy`), which the stale-build
+ * recovery asks before it reloads the page.
+ *
  * Mount inside QueryClientProvider (pending mutations) and SessionProvider (key derivation).
  */
 export default function UpdatePrompt() {
@@ -36,6 +40,12 @@ export default function UpdatePrompt() {
 	const { status } = useSession();
 	const isBusy = pendingMutations > 0 || status === 'deriving';
 	const decision = decideUpdatePrompt({ needRefresh, isBusy });
+
+	// The stale-build recovery runs outside React and must not reload under a wallet flow either.
+	useEffect(() => {
+		setWalletFlowBusy(isBusy);
+		return () => setWalletFlowBusy(false);
+	}, [isBusy]);
 
 	// Whether our toast is on screen, which showing it is (a generation per toast() call), and
 	// which generation we withdrew. sonner reports a programmatic dismiss through onDismiss
