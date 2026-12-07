@@ -7,20 +7,25 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import {
-	claimUntilSettled,
+	type Abi,
 	decodeFunctionData,
-	decodeUint256,
 	encodeEventTopics,
+	keccak256,
+	parseAbi,
+	toFunctionSelector,
+	toHex,
+} from 'viem';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { RESILIENCE_BUDGETS } from './budgets';
+import {
+	claimUntilSettled,
+	decodeUint256,
 	evidenceDirFrom,
 	expiryTarget,
 	findPaymentRefundedLog,
-	import {,
-	import { afterEach, describe, expect, it } from 'vitest';,
-	import { RESILIENCE_BUDGETS } from './budgets';,
 	isPaymentRefundedLog,
-	keccak256,
 	oracleDownSkipReason,
-	parseAbi,
 	paymentRefundedTopics,
 	pendingEscrowCountCalldata,
 	processRefundCalldata,
@@ -29,12 +34,8 @@ import {
 	refundReadiness,
 	refundTimeoutCalldata,
 	setSpendingLimitCalldata,
-	toFunctionSelector,
-	toHex,
-	type Abi,
 	waitForChainTime,
 	writeResilienceEvidence,
-	} from 'viem';,
 } from './resilience';
 import escrowArtifact from '../../src/lib/abi/EVMAIAgentEscrow.json';
 
