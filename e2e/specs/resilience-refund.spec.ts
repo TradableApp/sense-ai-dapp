@@ -19,6 +19,7 @@ import {
 } from '../helpers/graph';
 import { getFeeTokenBalance } from '../helpers/hardhat';
 import {
+	claimUntilSettled,
 	evidenceDirFrom,
 	oracleDownSkipReason,
 	processRefundCalldata,
@@ -45,6 +46,9 @@ import { DashboardPage } from '../pages/DashboardPage';
 /** How long a dropped connection is waited out on a read made after the refund hour: well
  *  inside the 15 minutes the test's timeout leaves past the hour. */
 const OUTAGE_ALLOWANCE_MS = 5 * 60_000;
+/** Clicks of the refund button made at most, and script claims after them. */
+const REFUND_CLICKS = 3;
+const REFUND_SCRIPT_CLAIMS = 2;
 
 // R-REFUND-01 — the real 1 h timeout refund through the dApp's own button (testnet-resilience).
 //
@@ -190,8 +194,12 @@ test.describe('Resilience — real 1 h refund through the dApp (R-REFUND-01)', (
 				...readiness,
 			};
 
-			// 5. Click the dApp's refund button. The page refetches on its own; it is not reloaded.
-			let uiPathOk = false;
+			// 5. Click the dApp's refund button. The page refetches on its own; it is not reloaded
+			// unless the button is gone (a refetch that failed while the connection was down shows
+			// the page's error state). A click whose request is lost leaves the escrow pending and
+			// is made again, as a user would. The chain says whether a click settled it: this
+			// account has exactly one escrow, so "none pending" means settled, and it is read
+			// before every claim, so a slow claim is never made twice.
 			const buttonShown = await dashboard.refundButton
 				.first()
 				.waitFor({ state: 'visible', timeout: RESILIENCE_BUDGET.refundUiGraceMs })
@@ -199,50 +207,89 @@ test.describe('Resilience — real 1 h refund through the dApp (R-REFUND-01)', (
 					() => true,
 					() => false,
 				);
-			if (buttonShown) {
-				await dashboard.refundButton.first().click();
-				uiPathOk = await expect(dashboard.stuckRequestRow)
+			const settledBy = (timeoutMs: number): Promise<boolean> =>
+				readThroughOutage({
+					read: () =>
+						waitForNoPendingEscrow({
+							escrow: ESCROW_ADDRESS,
+							user: owner,
+							timeoutMs,
+							pollMs: RESILIENCE_BUDGET.refundPollMs,
+						}),
+					isTransient: isTransientRpcError,
+					sleep: sleepMs,
+					now: Date.now,
+					pollMs: RESILIENCE_BUDGET.refundPollMs,
+					timeoutMs: OUTAGE_ALLOWANCE_MS,
+				});
+			const uiClaim = buttonShown
+				? await claimUntilSettled({
+						maxAttempts: REFUND_CLICKS,
+						isSettledNow: () => settledBy(0),
+						attempt: async () => {
+							if (!(await dashboard.refundButton.first().isVisible())) await dashboard.goto();
+							await dashboard.refundButton
+								.first()
+								.click({ timeout: RESILIENCE_BUDGET.refundClickGraceMs });
+						},
+						isSettledAfterAttempt: () => settledBy(RESILIENCE_BUDGET.refundClickGraceMs),
+				  })
+				: { settled: false, attempts: 0, failures: [] };
+			// The page must show it too: the row leaves once the refund is on chain. The plan card
+			// has to be there, since a dashboard in its error state lists no row either.
+			let rowCleared = false;
+			if (uiClaim.settled) {
+				if (!(await dashboard.planStatusCard.isVisible())) await dashboard.goto();
+				rowCleared = await expect(dashboard.stuckRequestRow)
 					.toHaveCount(0, { timeout: RESILIENCE_BUDGET.refundClickGraceMs })
 					.then(
-						() => true,
+						() => dashboard.planStatusCard.isVisible(),
 						() => false,
 					);
 			}
-			evidence.uiPath = { buttonShown, rowClearedAfterClick: uiPathOk };
+			evidence.uiPath = {
+				buttonShown,
+				clicks: uiClaim.attempts,
+				clickFailures: uiClaim.failures,
+				settledOnChain: uiClaim.settled,
+				rowClearedAfterClick: rowCleared,
+			};
 
-			// 6. Did the UI path settle the escrow on chain? If not, send the claim Node-side so
-			// the window is not lost. Chain state is read first, so a slow UI tx is never
-			// double-claimed. This account has exactly one escrow, so "none pending" means settled.
-			const settledBy = (timeoutMs: number): Promise<boolean> =>
-				waitForNoPendingEscrow({
-					escrow: ESCROW_ADDRESS,
-					user: owner,
-					timeoutMs,
-					pollMs: RESILIENCE_BUDGET.refundPollMs,
-				});
-			// 0 = read once: when the UI path was not taken, this only checks for a refund that
-			// already landed before the script fallback sends one.
-			let settled = await settledBy(uiPathOk ? RESILIENCE_BUDGET.refundClickGraceMs : 0);
-			let fallbackSent = false;
+			// 6. If the UI path did not settle the escrow, send the claim Node-side so the window
+			// is not lost.
+			let { settled } = uiClaim;
+			let scriptClaims = 0;
+			// Every script claim that was mined, in order: the one that settled is named by the
+			// subgraph further down, and may be none of these (a claim that threw after it was sent).
+			const scriptClaimTxHashes: string[] = [];
 			if (!settled) {
-				try {
-					evidence.fallbackRefundTxHash = await sendFrom({
-						from: owner,
-						to: ESCROW_ADDRESS,
-						data: processRefundCalldata(answerMessageId),
-					});
-					fallbackSent = true;
-				} catch (err) {
-					// A UI claim still in flight settles the escrow first, and this one then
-					// reverts. Record that it failed (no message: it can carry an RPC URL) and
-					// let the chain decide — the UI's transaction is the refund if it settled.
-					evidence.fallbackRefundFailed = err instanceof Error ? err.name : 'error';
-				}
-				settled = await settledBy(RESILIENCE_BUDGET.refundClickGraceMs);
+				const scriptClaim = await claimUntilSettled({
+					maxAttempts: REFUND_SCRIPT_CLAIMS,
+					isSettledNow: () => settledBy(0),
+					attempt: async () => {
+						scriptClaimTxHashes.push(
+							await sendFrom({
+								from: owner,
+								to: ESCROW_ADDRESS,
+								data: processRefundCalldata(answerMessageId),
+							}),
+						);
+					},
+					isSettledAfterAttempt: () => settledBy(RESILIENCE_BUDGET.refundClickGraceMs),
+				});
+				scriptClaims = scriptClaim.attempts;
+				// Names only: a message can carry an RPC URL.
+				evidence.fallbackRefund = {
+					attempts: scriptClaim.attempts,
+					failures: scriptClaim.failures,
+					txHashes: scriptClaimTxHashes,
+				};
+				settled = scriptClaim.settled;
 			}
 			if (!settled) throw new Error('the escrow is still pending after the refund attempts');
-			// Without a fallback transaction of ours, the refund on chain is the dApp's.
-			refundPath = fallbackSent ? 'script-fallback' : 'ui';
+			// Only with no script claim attempted is the refund on chain certainly the dApp's: a
+			// script claim that threw may still have reached the node and be the one that settled.
+			refundPath = scriptClaims > 0 ? 'script-fallback' : 'ui';
 
 			// The subgraph names the refund transaction; its receipt proves it. No block-range
 			// log query: the prompt-to-refund window is far beyond a provider's log-query cap.
@@ -302,6 +349,10 @@ test.describe('Resilience — real 1 h refund through the dApp (R-REFUND-01)', (
 				refundPath,
 				'R-REFUND-01 UI path: the dApp refund button must refund without the script fallback',
 			).toBe('ui');
+			expect(
+				rowCleared,
+				'the stuck-request row leaves the dashboard once the refund is on chain',
+			).toBe(true);
 		} finally {
 			writeResilienceEvidence({
 				dir: evidenceDirFrom(process.env),

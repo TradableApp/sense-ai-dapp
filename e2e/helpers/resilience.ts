@@ -178,6 +178,51 @@ export async function readThroughOutage<T>({
 	}
 }
 
+export interface ClaimUntilSettledOptions {
+	/** Attempts made at most. */
+	maxAttempts: number;
+	/** Read before each attempt: an earlier attempt that was slow, not lost, may have landed. */
+	isSettledNow: () => Promise<boolean>;
+	/** Makes the claim once (a click, or a transaction). May throw. */
+	attempt: () => Promise<void>;
+	/** Waits for the attempt just made to settle the claim; false when it did not in time. */
+	isSettledAfterAttempt: () => Promise<boolean>;
+}
+
+export interface ClaimResult {
+	settled: boolean;
+	attempts: number;
+	/** The name of each error an attempt threw. Never a message: it can carry an RPC URL. */
+	failures: string[];
+}
+
+/**
+ * Make a claim until it is settled, as a user presses Refund again after "could not refund".
+ * The connection can be down at the moment of the claim, and the hour before it cannot be had
+ * again. State is read before every attempt, so a claim that already landed is not made twice.
+ */
+export async function claimUntilSettled({
+	maxAttempts,
+	isSettledNow,
+	attempt,
+	isSettledAfterAttempt,
+}: ClaimUntilSettledOptions): Promise<ClaimResult> {
+	const failures: string[] = [];
+	let attempts = 0;
+	while (attempts < maxAttempts) {
+		if (await isSettledNow()) return { settled: true, attempts, failures };
+		attempts += 1;
+		try {
+			await attempt();
+		} catch (err) {
+			failures.push(err instanceof Error ? err.name : 'error');
+		}
+		if (await isSettledAfterAttempt()) return { settled: true, attempts, failures };
+	}
+	// One last reading: a claim can land just after the wait for it ended.
+	return { settled: await isSettledNow(), attempts, failures };
+}
+
 export interface RefundReadinessInput {
 	chainTimeS: number;
 	createdAtS: number;

@@ -5,7 +5,7 @@
 // of holding `waitForReceipt` (and the fund/sweep stages built on it) for the OS TCP timeout.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { isRpcResponseError, rpc } from './chain';
+import { isRpcResponseError, rpc, rpcRetryDelaysMs } from './chain';
 
 describe('rpc', () => {
 	afterEach(() => {
@@ -143,5 +143,55 @@ describe('rpc', () => {
 			message: expect.stringContaining('execution reverted'),
 		});
 		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('rpc with its own waits', () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it('makes one more attempt than the waits it is given, sleeping each wait in turn', async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response('Bad gateway', { status: 502 }));
+		vi.stubGlobal('fetch', fetchMock);
+		const sleeps: number[] = [];
+
+		await expect(
+			rpc('eth_blockNumber', [], {
+				retryDelaysMs: [10, 20, 30],
+				sleep: async ms => {
+					sleeps.push(ms);
+				},
+			}),
+		).rejects.toThrow(/502/);
+		expect(fetchMock).toHaveBeenCalledTimes(4);
+		expect(sleeps).toEqual([10, 20, 30]);
+	});
+
+	it('still sends a transaction broadcast exactly once', async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response('Bad gateway', { status: 502 }));
+		vi.stubGlobal('fetch', fetchMock);
+
+		await expect(
+			rpc('eth_sendRawTransaction', ['0x00'], { retryDelaysMs: [10, 20], sleep: async () => {} }),
+		).rejects.toThrow(/502/);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('rpcRetryDelaysMs', () => {
+	const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
+
+	it('keeps the local chain to two short waits: a local node that is down stays down', () => {
+		expect(rpcRetryDelaysMs('localnet')).toEqual([500, 1_000]);
+	});
+
+	it('waits out two minutes of outage on testnet, never more than 15 s at a time', () => {
+		// Run 20261207T154421Z lost its refund to an outage of between 1.5 and 3 minutes; the two
+		// before it lasted seconds. 0.5 + 1 + 2 + 4 + 8 s, then seven waits of 15 s: 120.5 s.
+		const delays = rpcRetryDelaysMs('testnet');
+		expect(delays.slice(0, 5)).toEqual([500, 1_000, 2_000, 4_000, 8_000]);
+		expect(Math.max(...delays)).toBe(15_000);
+		expect(sum(delays)).toBe(120_500);
 	});
 });

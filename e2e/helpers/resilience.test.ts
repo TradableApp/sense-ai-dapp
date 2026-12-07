@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { RESILIENCE_BUDGETS } from './budgets';
 import {
+	claimUntilSettled,
 	decodeUint256,
 	evidenceDirFrom,
 	expiryTarget,
@@ -292,6 +293,105 @@ describe('readThroughOutage', () => {
 			}),
 		).rejects.toThrow(/fetch failed/);
 		expect(clock).toBe(3_000);
+	});
+});
+
+describe('claimUntilSettled', () => {
+	it('makes no attempt when the claim is already settled', async () => {
+		const result = await claimUntilSettled({
+			maxAttempts: 3,
+			isSettledNow: async () => true,
+			attempt: async () => {
+				throw new Error('must not attempt');
+			},
+			isSettledAfterAttempt: async () => true,
+		});
+		expect(result).toEqual({ settled: true, attempts: 0, failures: [] });
+	});
+
+	it('stops at the first attempt that settles it', async () => {
+		let attempts = 0;
+		const result = await claimUntilSettled({
+			maxAttempts: 3,
+			isSettledNow: async () => false,
+			attempt: async () => {
+				attempts += 1;
+			},
+			isSettledAfterAttempt: async () => true,
+		});
+		expect(attempts).toBe(1);
+		expect(result).toEqual({ settled: true, attempts: 1, failures: [] });
+	});
+
+	it('tries again after an attempt that threw or did not settle, recording the error by name only', async () => {
+		const settledAfter = [false, false, true];
+		let attempts = 0;
+		const result = await claimUntilSettled({
+			maxAttempts: 3,
+			isSettledNow: async () => false,
+			attempt: async () => {
+				attempts += 1;
+				if (attempts === 1) throw new TypeError('fetch failed for https://rpc.example/v2/key');
+			},
+			isSettledAfterAttempt: async () => settledAfter.shift() ?? false,
+		});
+		expect(attempts).toBe(3);
+		expect(result).toEqual({ settled: true, attempts: 3, failures: ['TypeError'] });
+	});
+
+	it('does not attempt again once an earlier attempt has settled it meanwhile', async () => {
+		// The first claim was slow, not lost: it lands while the second is being prepared.
+		const settledNow = [false, true];
+		let attempts = 0;
+		const result = await claimUntilSettled({
+			maxAttempts: 3,
+			isSettledNow: async () => settledNow.shift() ?? true,
+			attempt: async () => {
+				attempts += 1;
+			},
+			isSettledAfterAttempt: async () => false,
+		});
+		expect(attempts).toBe(1);
+		expect(result).toEqual({ settled: true, attempts: 1, failures: [] });
+	});
+
+	it('does not swallow a failed reading of the state: only an attempt may fail and be tried again', async () => {
+		await expect(
+			claimUntilSettled({
+				maxAttempts: 3,
+				isSettledNow: async () => {
+					throw new Error('state could not be read');
+				},
+				attempt: async () => {},
+				isSettledAfterAttempt: async () => false,
+			}),
+		).rejects.toThrow(/state could not be read/);
+	});
+
+	it('reads the state once more after the last attempt: a claim can land just after its wait ended', async () => {
+		// Read before the one attempt (not settled), then after its wait ran out (settled).
+		const settledNow = [false, true];
+		const result = await claimUntilSettled({
+			maxAttempts: 1,
+			isSettledNow: async () => settledNow.shift() ?? true,
+			attempt: async () => {},
+			isSettledAfterAttempt: async () => false,
+		});
+		expect(result).toEqual({ settled: true, attempts: 1, failures: [] });
+	});
+
+	it('gives up after the last attempt and says it is not settled', async () => {
+		let attempts = 0;
+		const result = await claimUntilSettled({
+			maxAttempts: 3,
+			isSettledNow: async () => false,
+			attempt: async () => {
+				attempts += 1;
+			},
+			isSettledAfterAttempt: async () => false,
+		});
+		expect(attempts).toBe(3);
+		expect(result).toEqual({ settled: false, attempts: 3, failures: [] });
 	});
 });
 
