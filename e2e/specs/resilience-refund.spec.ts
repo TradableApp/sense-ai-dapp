@@ -22,6 +22,7 @@ import {
 	evidenceDirFrom,
 	oracleDownSkipReason,
 	processRefundCalldata,
+	readThroughOutage,
 	refundReadiness,
 	waitForChainTime,
 	writeResilienceEvidence,
@@ -40,6 +41,10 @@ import {
 	waitForNoPendingEscrow,
 } from '../helpers/resilience-chain';
 import { DashboardPage } from '../pages/DashboardPage';
+
+/** How long a dropped connection is waited out on a read made after the refund hour: well
+ *  inside the 15 minutes the test's timeout leaves past the hour. */
+const OUTAGE_ALLOWANCE_MS = 5 * 60_000;
 
 // R-REFUND-01 — the real 1 h timeout refund through the dApp's own button (testnet-resilience).
 //
@@ -150,8 +155,18 @@ test.describe('Resilience — real 1 h refund through the dApp (R-REFUND-01)', (
 				pollMs: RESILIENCE_BUDGET.refundPollMs,
 				timeoutMs: RESILIENCE_BUDGET.refundTestTimeoutMs,
 			});
+			// The hour cannot be had again, so a read after it waits out a dropped connection.
+			const chainTimeNow = () =>
+				readThroughOutage({
+					read: latestChainTimeS,
+					isTransient: isTransientRpcError,
+					sleep: sleepMs,
+					now: Date.now,
+					pollMs: RESILIENCE_BUDGET.refundPollMs,
+					timeoutMs: OUTAGE_ALLOWANCE_MS,
+				});
 			let readiness = refundReadiness({
-				chainTimeS: await latestChainTimeS(),
+				chainTimeS: await chainTimeNow(),
 				createdAtS,
 				refundTimeoutS: Number(refundTimeoutS),
 				nowMs: Date.now(),
@@ -161,7 +176,7 @@ test.describe('Resilience — real 1 h refund through the dApp (R-REFUND-01)', (
 			while (!readiness.uiReady) {
 				await sleepMs(RESILIENCE_BUDGET.refundPollMs);
 				readiness = refundReadiness({
-					chainTimeS: await latestChainTimeS(),
+					chainTimeS: await chainTimeNow(),
 					createdAtS,
 					refundTimeoutS: Number(refundTimeoutS),
 					nowMs: Date.now(),
@@ -170,7 +185,7 @@ test.describe('Resilience — real 1 h refund through the dApp (R-REFUND-01)', (
 				});
 			}
 			evidence.readyAt = {
-				chainTimeS: await latestChainTimeS(),
+				chainTimeS: await chainTimeNow(),
 				wallClockMs: Date.now(),
 				...readiness,
 			};

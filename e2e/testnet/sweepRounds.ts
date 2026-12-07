@@ -30,6 +30,8 @@ export interface SweepInRoundsOptions {
 	/** Sweeps one account; throws when it could not. Must plan from the account's balances now. */
 	sweep: (_address: string) => Promise<void>;
 	sleep: (_ms: number) => Promise<void>;
+	/** Failures no repeat can cure (an account that cannot pay for its sweep): not tried again. */
+	isPermanent?: (_err: unknown) => boolean;
 	/** Told of each failed attempt (`round` counts from 1). */
 	onFailure?: (_address: string, _round: number, _reason: string) => void;
 }
@@ -42,9 +44,11 @@ export async function sweepInRounds({
 	sweep,
 	sleep,
 	onFailure,
+	isPermanent,
 }: SweepInRoundsOptions): Promise<SweepRoundsResult> {
 	const sweptSet = new Set<string>();
 	let pending: SweepFailure[] = addresses.map(address => ({ address, reason: '' }));
+	const givenUp: SweepFailure[] = [];
 	for (let round = 1; round <= SWEEP_ROUNDS && pending.length > 0; round++) {
 		// A wait before every round but the first.
 		if (round > 1) await sleep(SWEEP_ROUND_GAP_MS);
@@ -57,10 +61,14 @@ export async function sweepInRounds({
 			} catch (err) {
 				const reason = reasonOf(err);
 				onFailure?.(address, round, reason);
-				stillFailing.push({ address, reason });
+				(isPermanent?.(err) ? givenUp : stillFailing).push({ address, reason });
 			}
 		}
 		pending = stillFailing;
 	}
-	return { swept: addresses.filter(address => sweptSet.has(address)), failed: pending };
+	const failedBy = new Map([...givenUp, ...pending].map(failure => [failure.address, failure]));
+	return {
+		swept: addresses.filter(address => sweptSet.has(address)),
+		failed: addresses.flatMap(address => failedBy.get(address) ?? []),
+	};
 }

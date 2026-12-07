@@ -28,11 +28,11 @@ import {
 	paymentRefundedTopics,
 	pendingEscrowCountCalldata,
 	processRefundCalldata,
+	readThroughOutage,
 	refundProofFromReceiptData,
 	refundReadiness,
 	refundTimeoutCalldata,
 	setSpendingLimitCalldata,
-	readThroughOutage,
 	waitForChainTime,
 	writeResilienceEvidence,
 } from './resilience';

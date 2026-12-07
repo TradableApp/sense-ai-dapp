@@ -444,6 +444,12 @@ export interface SendFromRequest {
 	to: string;
 	data?: `0x${string}`;
 	value?: bigint;
+	/**
+	 * Testnet only: sign with this nonce instead of the signer's own count. The sweep reads the
+	 * node's pending count for each transfer, since the signer's count moves on after a broadcast
+	 * that never reached the node.
+	 */
+	nonce?: number;
 	/** Testnet only: explicit limits so a sweep's fee arithmetic is an upper bound. */
 	gas?: bigint;
 	maxFeePerGas?: bigint;

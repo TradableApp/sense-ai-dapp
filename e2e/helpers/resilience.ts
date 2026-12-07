@@ -144,6 +144,40 @@ export async function waitForChainTime({
 	}
 }
 
+export interface ReadThroughOutageOptions<T> {
+	read: () => Promise<T>;
+	/** Which failures are waited out. Any other is thrown at once. */
+	isTransient: (_err: unknown) => boolean;
+	sleep: (_ms: number) => Promise<void>;
+	now: () => number;
+	pollMs: number;
+	/** How long failures are waited out before the last one is thrown. */
+	timeoutMs: number;
+}
+
+/**
+ * One reading, tried again while the connection is down. For a read made after a wait that
+ * cannot be had again (the refund hour): one failed read there must not lose the hour.
+ */
+export async function readThroughOutage<T>({
+	read,
+	isTransient,
+	sleep,
+	now,
+	pollMs,
+	timeoutMs,
+}: ReadThroughOutageOptions<T>): Promise<T> {
+	const started = now();
+	for (;;) {
+		try {
+			return await read();
+		} catch (err) {
+			if (!isTransient(err) || now() - started >= timeoutMs) throw err;
+		}
+		await sleep(pollMs);
+	}
+}
+
 export interface RefundReadinessInput {
 	chainTimeS: number;
 	createdAtS: number;

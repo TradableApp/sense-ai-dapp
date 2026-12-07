@@ -21,6 +21,7 @@ async function main(): Promise<void> {
 		'./treasury'
 	);
 	const { SWEEP_ROUNDS, sweepInRounds } = await import('./sweepRounds');
+	const { SweepNotAffordableError } = await import('./accounts');
 
 	const cfg = testnetConfig();
 	const records = readAccountsFile(cfg.accountsFile);
@@ -58,6 +59,7 @@ async function main(): Promise<void> {
 			new Promise<void>(resolve => {
 				setTimeout(resolve, ms);
 			}),
+		isPermanent: err => err instanceof SweepNotAffordableError,
 		onFailure: (address, round, reason) =>
 			console.error(
 				`sweep: #${indexOf.get(
