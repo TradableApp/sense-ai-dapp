@@ -146,6 +146,39 @@ describe('rpc', () => {
 	});
 });
 
+describe('rpc with its own waits', () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it('makes one more attempt than the waits it is given, sleeping each wait in turn', async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response('Bad gateway', { status: 502 }));
+		vi.stubGlobal('fetch', fetchMock);
+		const sleeps: number[] = [];
+
+		await expect(
+			rpc('eth_blockNumber', [], {
+				retryDelaysMs: [10, 20, 30],
+				sleep: async ms => {
+					sleeps.push(ms);
+				},
+			}),
+		).rejects.toThrow(/502/);
+		expect(fetchMock).toHaveBeenCalledTimes(4);
+		expect(sleeps).toEqual([10, 20, 30]);
+	});
+
+	it('still sends a transaction broadcast exactly once', async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response('Bad gateway', { status: 502 }));
+		vi.stubGlobal('fetch', fetchMock);
+
+		await expect(
+			rpc('eth_sendRawTransaction', ['0x00'], { retryDelaysMs: [10, 20], sleep: async () => {} }),
+		).rejects.toThrow(/502/);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+});
+
 describe('rpcRetryDelaysMs', () => {
 	const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
 

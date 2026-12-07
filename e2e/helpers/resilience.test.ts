@@ -355,6 +355,19 @@ describe('claimUntilSettled', () => {
 		expect(result).toEqual({ settled: true, attempts: 1, failures: [] });
 	});
 
+	it('does not swallow a failed reading of the state: only an attempt may fail and be tried again', async () => {
+		await expect(
+			claimUntilSettled({
+				maxAttempts: 3,
+				isSettledNow: async () => {
+					throw new Error('state could not be read');
+				},
+				attempt: async () => {},
+				isSettledAfterAttempt: async () => false,
+			}),
+		).rejects.toThrow(/state could not be read/);
+	});
+
 	it('gives up after the last attempt and says it is not settled', async () => {
 		let attempts = 0;
 		const result = await claimUntilSettled({
