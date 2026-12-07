@@ -368,6 +368,18 @@ describe('claimUntilSettled', () => {
 		).rejects.toThrow(/state could not be read/);
 	});
 
+	it('reads the state once more after the last attempt: a claim can land just after its wait ended', async () => {
+		// Read before the one attempt (not settled), then after its wait ran out (settled).
+		const settledNow = [false, true];
+		const result = await claimUntilSettled({
+			maxAttempts: 1,
+			isSettledNow: async () => settledNow.shift() ?? true,
+			attempt: async () => {},
+			isSettledAfterAttempt: async () => false,
+		});
+		expect(result).toEqual({ settled: true, attempts: 1, failures: [] });
+	});
+
 	it('gives up after the last attempt and says it is not settled', async () => {
 		let attempts = 0;
 		const result = await claimUntilSettled({

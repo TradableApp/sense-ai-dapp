@@ -219,7 +219,8 @@ export async function claimUntilSettled({
 		}
 		if (await isSettledAfterAttempt()) return { settled: true, attempts, failures };
 	}
-	return { settled: false, attempts, failures };
+	// One last reading: a claim can land just after the wait for it ended.
+	return { settled: await isSettledNow(), attempts, failures };
 }
 
 export interface RefundReadinessInput {

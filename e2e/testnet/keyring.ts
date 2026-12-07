@@ -98,7 +98,9 @@ export async function sendSigned(req: SendFromRequest): Promise<Hex> {
 			maxPriorityFeePerGas: req.maxPriorityFeePerGas,
 		});
 	} catch (err) {
-		// Whether the node took it or not is unknown here: forget the count and ask next time.
+		// The manager counts the send before the broadcast. If the broadcast failed, or the send
+		// threw before it (estimating gas), the count is ahead of the node: drop the client so the
+		// next send asks the node afresh. Dropping it is safe when the node did take it, too.
 		wallets.delete(norm(req.from));
 		throw err;
 	}
