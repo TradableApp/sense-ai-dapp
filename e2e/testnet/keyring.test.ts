@@ -25,8 +25,9 @@ vi.mock('../helpers/chain', () => ({ getChainConfig: () => cfg }));
 
 const TO = '0x36ec08471F2b995024967204D7542713cFaf5Fa4';
 
-/** A node whose pending count for the sender is `pending.value`, and whose broadcasts go as told. */
-function stubNode(pending: { value: number }, broadcasts: Array<'lost' | 'accepted'>) {
+/** A node whose pending count for the sender starts at `startPending`, and whose broadcasts go as told. */
+function stubNode(startPending: number, broadcasts: Array<'lost' | 'accepted'>) {
+	let pending = startPending;
 	const signedNonces: number[] = [];
 	const fetchMock = vi.fn(async (_url: unknown, init?: { body?: unknown }) => {
 		const { id, method, params } = JSON.parse(String(init?.body)) as {
@@ -39,11 +40,11 @@ function stubNode(pending: { value: number }, broadcasts: Array<'lost' | 'accept
 				headers: { 'Content-Type': 'application/json' },
 			});
 		if (method === 'eth_chainId') return answer('0x14a34');
-		if (method === 'eth_getTransactionCount') return answer(`0x${pending.value.toString(16)}`);
+		if (method === 'eth_getTransactionCount') return answer(`0x${pending.toString(16)}`);
 		if (method === 'eth_sendRawTransaction') {
 			signedNonces.push(parseTransaction(params[0] as Hex).nonce ?? -1);
 			if (broadcasts.shift() === 'lost') throw new TypeError('fetch failed');
-			pending.value += 1;
+			pending += 1;
 			return answer(`0x${'ee'.repeat(32)}`);
 		}
 		throw new Error(`unexpected rpc ${method}`);
@@ -76,7 +77,7 @@ describe('sendSigned nonces', () => {
 		// A signer that counts its own sends would sign 8 the second time; the node still
 		// expects 7, so that transaction would wait behind the gap and never be mined.
 		const from = freshSender();
-		const signed = stubNode({ value: 7 }, ['lost', 'accepted']);
+		const signed = stubNode(7, ['lost', 'accepted']);
 
 		await expect(sendSigned(request(from))).rejects.toThrow();
 		await sendSigned(request(from));
@@ -86,7 +87,7 @@ describe('sendSigned nonces', () => {
 
 	it('moves on by one after a broadcast the node accepted', async () => {
 		const from = freshSender();
-		const signed = stubNode({ value: 7 }, ['accepted', 'accepted']);
+		const signed = stubNode(7, ['accepted', 'accepted']);
 
 		await sendSigned(request(from));
 		await sendSigned(request(from));
@@ -96,7 +97,7 @@ describe('sendSigned nonces', () => {
 
 	it('signs the nonce it is given, whatever the count', async () => {
 		const from = freshSender();
-		const signed = stubNode({ value: 7 }, ['accepted']);
+		const signed = stubNode(7, ['accepted']);
 
 		await sendSigned({ ...request(from), nonce: 3 });
 

@@ -11,7 +11,7 @@ import { type Hex } from 'viem';
 
 import { deriveAccounts } from './accounts';
 import { registerKey, sendSigned, signMessageFor, signTypedDataFor } from './keyring';
-import { getChainConfig, rpc } from '../helpers/chain';
+import { getChainConfig, rpc, SHORT_RETRY_DELAYS_MS } from '../helpers/chain';
 
 export interface SignableAccount {
 	address: string;
@@ -54,7 +54,9 @@ export async function exposeSigningBindings(
 ): Promise<void> {
 	registerKey(account.address, account.privateKey);
 	await target.exposeBinding('__mockRpc', async (_source, method: string, params: unknown[]) =>
-		rpc(method, params),
+		// The page's own reads: short waits, so the dApp sees a failed read as it would in a
+		// browser, not minutes later.
+		rpc(method, params, { retryDelaysMs: SHORT_RETRY_DELAYS_MS }),
 	);
 	await target.exposeBinding('__mockPersonalSign', async (_source, message: string) =>
 		signMessageFor(account.address, message as Hex),

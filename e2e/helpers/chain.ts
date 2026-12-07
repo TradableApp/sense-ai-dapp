@@ -322,7 +322,7 @@ const IDEMPOTENT_RPC = new Set([
 	'eth_feeHistory',
 ]);
 /** Waits between attempts at an idempotent read on the local chain: a node that is down stays down. */
-const LOCALNET_RETRY_DELAYS_MS = [500, 1_000];
+export const SHORT_RETRY_DELAYS_MS: readonly number[] = [500, 1_000];
 /**
  * The same on testnet, where the connection between this machine and the provider drops and
  * comes back: 0.5, 1, 2, 4 and 8 s, then seven waits of 15 s, 120.5 s in all. Three runs on
@@ -334,12 +334,18 @@ const TESTNET_RETRY_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000, ...Array<numbe
 
 /** The waits between attempts at an idempotent read; one more attempt than waits is made. */
 export function rpcRetryDelaysMs(chain: ChainName): readonly number[] {
-	return chain === 'testnet' ? TESTNET_RETRY_DELAYS_MS : LOCALNET_RETRY_DELAYS_MS;
+	return chain === 'testnet' ? TESTNET_RETRY_DELAYS_MS : SHORT_RETRY_DELAYS_MS;
 }
 
 export interface RpcOptions {
 	/** Injectable for tests. */
 	sleep?: (_ms: number) => Promise<void>;
+	/**
+	 * The waits between attempts at an idempotent read, in place of the chain's own
+	 * (`rpcRetryDelaysMs`). The page's wallet reads pass short ones: the dApp has its own
+	 * handling of a read that fails, and a read held for minutes would hold its screen.
+	 */
+	retryDelaysMs?: readonly number[];
 }
 
 class RpcHttpError extends Error {
@@ -420,10 +426,13 @@ async function rpcOnce(method: string, params: unknown[]): Promise<unknown> {
 export async function rpc(
 	method: string,
 	params: unknown[] = [],
-	{ sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms)) }: RpcOptions = {},
+	{
+		sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms)),
+		retryDelaysMs = rpcRetryDelaysMs(CHAIN),
+	}: RpcOptions = {},
 ): Promise<unknown> {
 	assertRpcMethodAllowed(CHAIN, method);
-	const delays = IDEMPOTENT_RPC.has(method) ? rpcRetryDelaysMs(CHAIN) : [];
+	const delays = IDEMPOTENT_RPC.has(method) ? retryDelaysMs : [];
 	for (let attempt = 0; ; attempt++) {
 		try {
 			return await rpcOnce(method, params);

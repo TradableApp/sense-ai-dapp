@@ -12,10 +12,10 @@ import {
 	defineChain,
 	type Hex,
 	http,
-	nonceManager,
 	type WalletClient,
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
+import { createNonceManager, jsonRpc } from 'viem/nonce';
 
 import { getChainConfig, type SendFromRequest } from '../helpers/chain';
 
@@ -60,12 +60,18 @@ export function viemChain(): Chain {
 /**
  * A wallet client for `address`, cached per address so viem's nonce manager sees every send
  * from one account in one place. Serialising sends across PROCESSES (fund script, then the
- * Playwright worker) is the allocator's file lock; within a process this is enough.
+ * Playwright worker) is the allocator's file lock; within a process this is enough. The manager
+ * counts a send it signed even when the broadcast never reached the node, and would sign the
+ * next one a nonce too high, to wait behind the gap for good; `sendSigned` therefore drops the
+ * client after a send that failed, and the next one asks the node afresh.
  */
 export function walletFor(address: string): WalletClient {
 	const cached = wallets.get(norm(address));
 	if (cached) return cached;
-	const account = privateKeyToAccount(privateKeyFor(address), { nonceManager });
+	// A manager of its own, so it can be dropped with the client after a send that failed.
+	const account = privateKeyToAccount(privateKeyFor(address), {
+		nonceManager: createNonceManager({ source: jsonRpc() }),
+	});
 	const client = createWalletClient({
 		account,
 		chain: viemChain(),
@@ -79,17 +85,23 @@ export function walletFor(address: string): WalletClient {
 export async function sendSigned(req: SendFromRequest): Promise<Hex> {
 	const client = walletFor(req.from);
 	if (!client.account) throw new Error('keyring: wallet client has no account');
-	return client.sendTransaction({
-		account: client.account,
-		chain: viemChain(),
-		to: req.to as Hex,
-		data: req.data,
-		value: req.value,
-		gas: req.gas,
-		nonce: req.nonce,
-		maxFeePerGas: req.maxFeePerGas,
-		maxPriorityFeePerGas: req.maxPriorityFeePerGas,
-	});
+	try {
+		return await client.sendTransaction({
+			account: client.account,
+			chain: viemChain(),
+			to: req.to as Hex,
+			data: req.data,
+			value: req.value,
+			gas: req.gas,
+			nonce: req.nonce,
+			maxFeePerGas: req.maxFeePerGas,
+			maxPriorityFeePerGas: req.maxPriorityFeePerGas,
+		});
+	} catch (err) {
+		// Whether the node took it or not is unknown here: forget the count and ask next time.
+		wallets.delete(norm(req.from));
+		throw err;
+	}
 }
 
 /** EIP-191 personal_sign of raw bytes (the dApp signs a fixed hex message for its session key). */

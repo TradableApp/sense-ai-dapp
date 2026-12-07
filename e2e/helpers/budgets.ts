@@ -111,11 +111,12 @@ const TESTNET_RESILIENCE: ResilienceBudgets = {
 	refundPollMs: 30_000,
 	expiryMarginS: 15,
 	expiryTestTimeoutMs: 600_000,
-	// 85 min: the 1 h refund window measured from the escrow's block, the prompt round-trip
-	// before it (about 3 min), and after it the button's grace (3 min), up to three clicks and
-	// three script claims of 90 s each (9 min) and the indexing waits (4.5 min), with the rest
-	// for reads that wait out a dropped connection.
-	refundTestTimeoutMs: 5_100_000,
+	// 95 min, the worst case with nothing lost to an outage: the prompt round-trip (about 3 min),
+	// the 1 h refund window measured from the escrow's block, the button's grace (3 min), three
+	// clicks of up to 90 s each with 90 s for the chain after each (9 min), two script claims of
+	// a 60 s receipt wait and 90 s for the chain (5 min), the row leaving (1.5 min) and the
+	// indexing waits (4.5 min): 86 min. The rest is for reads that wait out a dropped connection.
+	refundTestTimeoutMs: 5_700_000,
 	refundUiGraceMs: 180_000,
 	refundClickGraceMs: 90_000,
 	indexWaitMs: 90_000,
