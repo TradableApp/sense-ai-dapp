@@ -15,12 +15,41 @@ const settle = () =>
 		setTimeout(resolve, 0);
 	});
 
-function control(overrides: Partial<OrientationControl> = {}): OrientationControl {
-	return {
-		lock: vi.fn(async () => undefined),
-		unlock: vi.fn(),
-		...overrides,
+/**
+ * An orientation whose lock() is refused the way a browser refuses it: a rejected promise.
+ *
+ * Plain functions with closure counters, never vi.fn: a spy attaches handlers to the promise
+ * it returns (to record how it settled), which handles the rejection itself, so a test with a
+ * spy stays green with the code's own handler removed.
+ */
+function refusingOrientation(reason: string) {
+	const calls = { lock: 0, unlock: 0 };
+	const orientation: OrientationControl = {
+		lock: () => {
+			calls.lock += 1;
+			return Promise.reject(new DOMException('refused', reason));
+		},
+		unlock: () => {
+			calls.unlock += 1;
+		},
 	};
+	return { orientation, calls };
+}
+
+/** A fake ScreenOrientation whose methods, like the browser's, work only on their object. */
+class FakeOrientation {
+	locks = 0;
+
+	unlocks = 0;
+
+	lock() {
+		this.locks += 1;
+		return Promise.reject(new DOMException('not now', 'NotSupportedError'));
+	}
+
+	unlock() {
+		this.unlocks += 1;
+	}
 }
 
 const unhandled = vi.fn();
@@ -37,32 +66,50 @@ afterEach(() => {
 	vi.clearAllMocks();
 });
 
+function expectNothingReported() {
+	expect(unhandled).not.toHaveBeenCalled();
+	expect(Sentry.captureException).not.toHaveBeenCalled();
+	expect(Sentry.captureMessage).not.toHaveBeenCalled();
+	expect(console.warn).not.toHaveBeenCalled();
+	expect(console.error).not.toHaveBeenCalled();
+}
+
 describe('a lock the browser refuses', () => {
 	// Chrome refuses outside fullscreen or an installed app (NotSupportedError), and aborts a
 	// lock a newer request replaced (AbortError): neither is a fault of the app.
-	it('leaves no unhandled rejection and reports nothing when lock() rejects', async () => {
-		const orientation = control({
-			lock: vi.fn(() => Promise.reject(new DOMException('not now', 'NotSupportedError'))),
-		});
+	it.each(['NotSupportedError', 'AbortError'])(
+		'leaves no unhandled rejection and reports nothing when lock() rejects with %s',
+		async reason => {
+			const { orientation, calls } = refusingOrientation(reason);
+			const apply = createOrientationLocker(() => orientation);
+
+			apply(PHONE.width, PHONE.height);
+			await settle();
+
+			expect(calls.lock).toBe(1);
+			expectNothingReported();
+		},
+	);
+
+	it('leaves no unhandled rejection when two refused locks are in flight at once', async () => {
+		const { orientation, calls } = refusingOrientation('AbortError');
 		const apply = createOrientationLocker(() => orientation);
 
 		apply(PHONE.width, PHONE.height);
+		apply(DESKTOP.width, DESKTOP.height);
+		apply(PHONE.width, PHONE.height);
 		await settle();
 
-		expect(orientation.lock).toHaveBeenCalledWith('portrait');
-		expect(unhandled).not.toHaveBeenCalled();
-		expect(Sentry.captureException).not.toHaveBeenCalled();
-		expect(Sentry.captureMessage).not.toHaveBeenCalled();
-		expect(console.warn).not.toHaveBeenCalled();
-		expect(console.error).not.toHaveBeenCalled();
+		expect(calls).toEqual({ lock: 2, unlock: 1 });
+		expectNothingReported();
 	});
 
 	it('does not throw when lock() throws at once', () => {
-		const orientation = control({
-			lock: vi.fn(() => {
+		const orientation: OrientationControl = {
+			lock: () => {
 				throw new DOMException('no', 'SecurityError');
-			}),
-		});
+			},
+		};
 		const apply = createOrientationLocker(() => orientation);
 
 		expect(() => apply(PHONE.width, PHONE.height)).not.toThrow();
@@ -70,22 +117,24 @@ describe('a lock the browser refuses', () => {
 	});
 
 	it('does not throw when unlock() throws', () => {
-		const orientation = control({
-			unlock: vi.fn(() => {
+		let unlocks = 0;
+		const orientation: OrientationControl = {
+			unlock: () => {
+				unlocks += 1;
 				throw new DOMException('no', 'InvalidStateError');
-			}),
-		});
+			},
+		};
 		const apply = createOrientationLocker(() => orientation);
 
 		expect(() => apply(DESKTOP.width, DESKTOP.height)).not.toThrow();
-		expect(orientation.unlock).toHaveBeenCalledTimes(1);
+		expect(unlocks).toBe(1);
 		expect(Sentry.captureException).not.toHaveBeenCalled();
 	});
 });
 
 describe('when the lock is asked for', () => {
 	it('asks once per change of screen class, not on every resize', () => {
-		const orientation = control();
+		const orientation = { lock: vi.fn(async () => undefined), unlock: vi.fn() };
 		const apply = createOrientationLocker(() => orientation);
 
 		apply(PHONE.width, PHONE.height);
@@ -106,7 +155,7 @@ describe('when the lock is asked for', () => {
 	});
 
 	it('asks for the first screen class seen, whichever it is', () => {
-		const orientation = control();
+		const orientation = { lock: vi.fn(async () => undefined), unlock: vi.fn() };
 		const apply = createOrientationLocker(() => orientation);
 
 		apply(DESKTOP.width, DESKTOP.height);
@@ -116,7 +165,7 @@ describe('when the lock is asked for', () => {
 	});
 
 	it('takes a short side under 640 px as a phone and 640 px as wider', () => {
-		const orientation = control();
+		const orientation = { lock: vi.fn(async () => undefined), unlock: vi.fn() };
 		const apply = createOrientationLocker(() => orientation);
 
 		apply(639, 1000);
@@ -126,24 +175,16 @@ describe('when the lock is asked for', () => {
 		expect(orientation.unlock).toHaveBeenCalledTimes(1);
 	});
 
-	it('keeps lock() bound to its orientation object', () => {
-		// A browser method called without its object throws; this one does the same.
-		class FakeOrientation implements OrientationControl {
-			locks = 0;
-
-			lock() {
-				this.locks += 1;
-				return Promise.resolve();
-			}
-
-			unlock = vi.fn();
-		}
+	it('keeps lock() and unlock() bound to their orientation object', async () => {
 		const orientation = new FakeOrientation();
 		const apply = createOrientationLocker(() => orientation);
 
 		apply(PHONE.width, PHONE.height);
+		apply(DESKTOP.width, DESKTOP.height);
+		await settle();
 
-		expect(orientation.locks).toBe(1);
+		expect([orientation.locks, orientation.unlocks]).toEqual([1, 1]);
+		expect(unhandled).not.toHaveBeenCalled();
 	});
 });
 
@@ -168,9 +209,30 @@ describe('a browser without the orientation lock (Safari)', () => {
 });
 
 describe('the default orientation source', () => {
-	it('reads window.screen.orientation, and does not throw where it is missing', () => {
+	afterEach(() => {
+		// happy-dom's Screen has no orientation of its own: take the fake away again.
+		delete (window.screen as { orientation?: unknown }).orientation;
+	});
+
+	it('does not throw where window.screen.orientation is missing', () => {
 		const apply = createOrientationLocker();
 
 		expect(() => apply(PHONE.width, PHONE.height)).not.toThrow();
+	});
+
+	it('asks window.screen.orientation on its own object, and handles its refusal', async () => {
+		const orientation = new FakeOrientation();
+		Object.defineProperty(window.screen, 'orientation', {
+			value: orientation,
+			configurable: true,
+		});
+		const apply = createOrientationLocker();
+
+		apply(PHONE.width, PHONE.height);
+		apply(DESKTOP.width, DESKTOP.height);
+		await settle();
+
+		expect([orientation.locks, orientation.unlocks]).toEqual([1, 1]);
+		expectNothingReported();
 	});
 });

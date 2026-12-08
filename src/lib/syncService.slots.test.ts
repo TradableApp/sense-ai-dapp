@@ -9,6 +9,12 @@ import {
 	type FakeMessage,
 } from '@/test/fakeGraph';
 
+// A Graph failure is reported after a delay (pageLeaving.ts); each test loads the sync afresh,
+// so the report module it used is told to drop what is still waiting, as a new page load does.
+afterEach(async () => {
+	(await import('@/lib/graph/graphSyncReport')).forgetGraphSyncReports();
+});
+
 // A file served for one slot (a conversation, a message, a message's search delta) must name
 // that slot: the indexer chooses which file each slot points at, and the storage hosts serve
 // the bytes, so neither is taken at its word. The Graph is the fake in src/test/fakeGraph.ts;

@@ -10,6 +10,13 @@ import {
 	type FakeMessage,
 	type FakePromptRequest,
 } from '@/test/fakeGraph';
+import { REPORT_WAIT } from '@/test/reportDelay';
+
+// A Graph failure is reported after a delay (pageLeaving.ts); each test loads the sync afresh,
+// so the report module it used is told to drop what is still waiting, as a new page load does.
+afterEach(async () => {
+	(await import('@/lib/graph/graphSyncReport')).forgetGraphSyncReports();
+});
 
 // A full sync against a wallet with more history than one request returns. The Graph is the
 // fake in src/test/fakeGraph.ts; the local store is an in-memory copy of the three tables the
@@ -387,7 +394,7 @@ describe('syncWithRemote — a full sync reads every page', () => {
 		expect(store.conversationBulkPuts).toHaveLength(0);
 		expect(store.metadataPuts).toBe(0);
 		expect(store.userMetadata.get(OWNER)?.encryptedData).toBe(before);
-		expect(captureExceptionMock).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() => expect(captureExceptionMock).toHaveBeenCalledTimes(1), REPORT_WAIT);
 		expect(captureExceptionMock.mock.calls[0][1]).toEqual(
 			expect.objectContaining({
 				tags: expect.objectContaining({ list: 'conversations', reason: 'too-many-pages' }),
@@ -822,7 +829,7 @@ describe('syncWithRemote — an answer it cannot use, or no answer', () => {
 		await syncWithRemote(sessionKey, OWNER);
 		await syncWithRemote(sessionKey, OWNER);
 
-		expect(captureExceptionMock).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() => expect(captureExceptionMock).toHaveBeenCalledTimes(1), REPORT_WAIT);
 		const [error, context] = captureExceptionMock.mock.calls[0];
 		expect(context).toEqual(
 			expect.objectContaining({
@@ -841,7 +848,7 @@ describe('syncWithRemote — an answer it cannot use, or no answer', () => {
 		// Another reason is a new report.
 		graphRequestMock.mockResolvedValue({});
 		await syncWithRemote(sessionKey, OWNER);
-		expect(captureExceptionMock).toHaveBeenCalledTimes(2);
+		await vi.waitFor(() => expect(captureExceptionMock).toHaveBeenCalledTimes(2), REPORT_WAIT);
 		expect(captureExceptionMock.mock.calls[1][1]).toEqual(
 			expect.objectContaining({
 				tags: expect.objectContaining({ list: 'conversations', reason: 'malformed' }),

@@ -17,14 +17,12 @@ describe('reportStorageDegraded', () => {
 		reportStorageDegraded(5);
 
 		expect(Sentry.captureMessage).toHaveBeenCalledTimes(1);
-		expect(Sentry.captureMessage).toHaveBeenCalledWith(
-			'payload storage degraded: sync cursor held',
-			expect.objectContaining({
-				level: 'warning',
-				fingerprint: ['payload-storage-degraded'],
-				extra: { unavailablePayloads: 3 },
-			}),
-		);
+		// Exactly these options: a tag or context added later would carry more than the count.
+		expect(Sentry.captureMessage).toHaveBeenCalledWith('payload storage degraded: sync cursor held', {
+			level: 'warning',
+			fingerprint: ['payload-storage-degraded'],
+			extra: { unavailablePayloads: 3 },
+		});
 	});
 
 	it('sends it again after a new page load', () => {
