@@ -42,9 +42,7 @@ test.describe('App initialisation (T-INIT)', () => {
 		await page.goto('/');
 
 		await expect(page.locator('body')).not.toBeEmpty();
-		expect(
-			errors.filter(e => !e.includes('ResizeObserver') && !e.includes('screen.orientation')),
-		).toHaveLength(0);
+		expect(errors.filter(e => !e.includes('ResizeObserver'))).toHaveLength(0);
 	});
 
 	test('T-INIT-02: Splash screen renders on initial boot', async ({ page }) => {
@@ -123,9 +121,7 @@ test.describe('App initialisation (T-INIT)', () => {
 
 		const meaningful = errors.filter(
 			e =>
-				!e.message.includes('ResizeObserver') &&
-				!e.message.includes('Non-Error promise rejection') &&
-				!e.message.includes('screen.orientation'),
+				!e.message.includes('ResizeObserver') && !e.message.includes('Non-Error promise rejection'),
 		);
 		expect(meaningful).toHaveLength(0);
 	});
@@ -152,7 +148,6 @@ test.describe('App initialisation (T-INIT)', () => {
 				!e.includes('ResizeObserver') &&
 				!e.includes('favicon') &&
 				!e.includes('Failed to load resource') &&
-				!e.includes('screen.orientation') &&
 				!e.includes('requestStorageAccess'),
 		);
 		expect(meaningful).toHaveLength(0);

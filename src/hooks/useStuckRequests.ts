@@ -13,6 +13,7 @@ import type {
 	GetStuckPaymentsQuery,
 	GetStuckPaymentsQueryVariables,
 } from '@/lib/graph/query-types';
+import { cancelPendingReports, reportOnceUnlessLeaving } from '@/lib/pageLeaving';
 import {
 	escrowEntryFrom,
 	fetchPendingPayments,
@@ -55,24 +56,30 @@ interface StuckAnswer {
 const tookManyPages = (query: { state: { data?: StuckAnswer } }) =>
 	(query.state.data?.pagesRead ?? 0) > 1;
 
-let hasReportedFailure = false;
+const reported = new Set<string>();
+
+/** Starts reporting afresh, as a page load does. For tests, which load this module anew. */
+export function forgetStuckRequestReports(): void {
+	cancelPendingReports(reported);
+	reported.clear();
+}
 
 /**
  * Reports a failed read once per page load, by the error's name only: thirdweb's and the
- * GraphQL client's messages carry the endpoint URL and the call data.
+ * GraphQL client's messages carry the endpoint URL and the call data. Sent a moment after the
+ * failure, and not at all when the page is being left by then: leaving rejects the reads in
+ * flight (pageLeaving.ts). Every failure is skipped then; one that persists is reported on the
+ * next page load.
  */
 function reportFailure(error: unknown): void {
-	if (hasReportedFailure) return;
-	hasReportedFailure = true;
-	try {
+	const errorName = error instanceof Error ? error.name : typeof error;
+	reportOnceUnlessLeaving(reported, 'failure', () => {
 		Sentry.captureException(new Error('Reading the stuck requests failed.'), {
 			tags: { check: 'stuck-requests' },
-			extra: { errorName: error instanceof Error ? error.name : typeof error },
+			extra: { errorName },
 			fingerprint: ['stuck-requests-failed'],
 		});
-	} catch {
-		// The query still fails and is retried; a failed report changes nothing.
-	}
+	});
 }
 
 function pageRequester(user: string) {

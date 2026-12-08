@@ -9,6 +9,8 @@ import { readContract } from 'thirdweb';
 import { useActiveWalletChain } from 'thirdweb/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { pastReportDelay, REPORT_WAIT } from '@/test/reportDelay';
+
 import useOracleKeyCheck, {
 	forgetReportedOracleKeyChecks,
 	ORACLE_KEY_RECHECK_MS,
@@ -134,7 +136,7 @@ describe('useOracleKeyCheck', () => {
 	it('stays unknown when the read fails, and reports the failure once by its kind only', async () => {
 		chainPublishes(new Error(`request to https://rpc.example/key-abc failed for ${KEY}`));
 		const { result, queryClient } = harness();
-		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1), REPORT_WAIT);
 		await act(async () => {
 			await queryClient.refetchQueries({ queryKey: ['oracleKeyCheck'] }).catch(() => undefined);
 		});
@@ -190,5 +192,89 @@ describe('useOracleKeyCheck', () => {
 		});
 
 		await waitFor(() => expect(result.current).toBe('match'));
+	});
+});
+
+// A reload, a close or a navigation made just after the page loaded rejects every read in
+// flight: that is the page going, not the node failing.
+describe('useOracleKeyCheck while the page is being left', () => {
+	const failedReads = (queryClient: QueryClient) =>
+		queryClient.getQueryCache().findAll({ queryKey: ['oracleKeyCheck'] })[0]?.state
+			.errorUpdateCount ?? 0;
+
+	afterEach(() => {
+		window.dispatchEvent(new Event('pageshow'));
+	});
+
+	it('does not report a failed read after pagehide, and the read still fails', async () => {
+		chainPublishes(new TypeError('Failed to fetch'));
+		window.dispatchEvent(new Event('pagehide'));
+
+		const { result, queryClient } = harness();
+		await waitFor(() => expect(failedReads(queryClient)).toBe(1));
+		await pastReportDelay();
+
+		expect(Sentry.captureException).not.toHaveBeenCalled();
+		expect(result.current).toBe('unknown');
+	});
+
+	// A browser may deliver the cut read's rejection first and fire pagehide after it.
+	it('does not report a failed read when pagehide comes just after it', async () => {
+		chainPublishes(new TypeError('Failed to fetch'));
+		const { queryClient } = harness();
+		await waitFor(() => expect(failedReads(queryClient)).toBe(1));
+
+		window.dispatchEvent(new Event('pagehide'));
+		await pastReportDelay();
+
+		expect(Sentry.captureException).not.toHaveBeenCalled();
+	});
+
+	// Every kind, not only a network one: a fault that persists is reported on the next load.
+	it('does not report a failed read of another kind either', async () => {
+		chainPublishes('not hex at all');
+		window.dispatchEvent(new Event('pagehide'));
+
+		const { queryClient } = harness();
+		await waitFor(() => expect(failedReads(queryClient)).toBe(1));
+		await pastReportDelay();
+
+		expect(Sentry.captureException).not.toHaveBeenCalled();
+	});
+
+	it('reports the failed read once after the page is shown again, the skipped report not using up the slot', async () => {
+		chainPublishes(new TypeError('Failed to fetch'));
+		window.dispatchEvent(new Event('pagehide'));
+		const { queryClient } = harness();
+		await waitFor(() => expect(failedReads(queryClient)).toBe(1));
+
+		window.dispatchEvent(new Event('pageshow'));
+		await act(async () => {
+			await queryClient.refetchQueries({ queryKey: ['oracleKeyCheck'] }).catch(() => undefined);
+		});
+
+		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1), REPORT_WAIT);
+		expect((vi.mocked(Sentry.captureException).mock.calls[0][0] as Error).name).toBe(
+			'OracleKeyCheckFailure',
+		);
+		await act(async () => {
+			await queryClient.refetchQueries({ queryKey: ['oracleKeyCheck'] }).catch(() => undefined);
+		});
+		await pastReportDelay();
+		expect(Sentry.captureException).toHaveBeenCalledTimes(1);
+	});
+
+	// A verdict is an answer the chain gave, not a read the page cut short.
+	it('still reports a verdict that switches actions off', async () => {
+		chainPublishes(OTHER_KEY);
+		window.dispatchEvent(new Event('pagehide'));
+
+		const { result } = harness();
+		await waitFor(() => expect(result.current).toBe('mismatch'));
+
+		expect(Sentry.captureException).toHaveBeenCalledTimes(1);
+		expect((vi.mocked(Sentry.captureException).mock.calls[0][0] as Error).name).toBe(
+			'OracleKeyCheckVerdict',
+		);
 	});
 });

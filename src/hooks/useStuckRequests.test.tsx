@@ -6,6 +6,8 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { readContract } from 'thirdweb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { pastReportDelay, REPORT_WAIT } from '@/test/reportDelay';
+
 const request = vi.fn();
 
 vi.mock('@sentry/react', () => ({ captureException: vi.fn() }));
@@ -29,10 +31,19 @@ vi.mock('@/config/contracts', () => ({
 
 const SECRET = 'https://rpc.example/key-123';
 
+let current: typeof import('./useStuckRequests') | undefined;
+
+/**
+ * A fresh module, as a new page load, with nothing left waiting to report from the last. Each
+ * load also loads the page-leaving module afresh, whose window listeners from earlier loads stay
+ * registered; they only set flags in modules nothing reads any more.
+ */
 async function loadModule() {
+	current?.forgetStuckRequestReports();
 	vi.resetModules();
 	vi.stubEnv('VITE_THE_GRAPH_API_URL', 'https://graph.example');
-	return import('./useStuckRequests');
+	current = await import('./useStuckRequests');
+	return current;
 }
 
 async function loadHook() {
@@ -116,7 +127,7 @@ describe('a stuck request whose escrow cannot be read', () => {
 		await waitFor(() => expect(result.current.isError).toBe(true));
 		await queryClient.refetchQueries({ queryKey: ['stuckRequests'] });
 
-		expect(Sentry.captureException).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1), REPORT_WAIT);
 		const [error, context] = vi.mocked(Sentry.captureException).mock.calls[0];
 		expect(context).toEqual(
 			expect.objectContaining({
@@ -199,7 +210,7 @@ describe('a subgraph answer with no list of payments', () => {
 		const { result } = render(useStuckRequests, queryClient);
 
 		await waitFor(() => expect(result.current.isError).toBe(true));
-		expect(Sentry.captureException).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1), REPORT_WAIT);
 	});
 });
 
@@ -425,5 +436,75 @@ describe('a stuck request whose refund hour passes while the page is open', () =
 			expect.objectContaining({ id: '7', isRefundable: true }),
 			expect.objectContaining({ id: '8', isRefundable: false }),
 		]);
+	});
+});
+
+// A reload, a close or a navigation made just after the page loaded rejects every read in
+// flight: that is the page going, not the subgraph or the node failing.
+describe('a failed read while the page is being left', () => {
+	afterEach(() => {
+		window.dispatchEvent(new Event('pageshow'));
+	});
+
+	it('is not reported after pagehide, and still fails the query', async () => {
+		const useStuckRequests = await loadHook();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		window.dispatchEvent(new Event('pagehide'));
+
+		const { result } = render(useStuckRequests, queryClient);
+		await waitFor(() => expect(result.current.isError).toBe(true));
+		await pastReportDelay();
+
+		expect(Sentry.captureException).not.toHaveBeenCalled();
+	});
+
+	// A browser may deliver the cut read's rejection first and fire pagehide after it.
+	it('is not reported when pagehide comes just after the failed read', async () => {
+		const useStuckRequests = await loadHook();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { result } = render(useStuckRequests, queryClient);
+		await waitFor(() => expect(result.current.isError).toBe(true));
+
+		window.dispatchEvent(new Event('pagehide'));
+		await pastReportDelay();
+
+		expect(Sentry.captureException).not.toHaveBeenCalled();
+	});
+
+	// Every kind, not only a network one: a fault that persists is reported on the next load.
+	it('is not reported for a subgraph answer with no list either', async () => {
+		request.mockResolvedValue({});
+		const useStuckRequests = await loadHook();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		window.dispatchEvent(new Event('pagehide'));
+
+		const { result } = render(useStuckRequests, queryClient);
+		await waitFor(() => expect(result.current.isError).toBe(true));
+		await pastReportDelay();
+
+		expect(Sentry.captureException).not.toHaveBeenCalled();
+	});
+
+	it('is reported once after the page is shown again, the skipped report not using up the slot', async () => {
+		const useStuckRequests = await loadHook();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		window.dispatchEvent(new Event('pagehide'));
+		const { result } = render(useStuckRequests, queryClient);
+		await waitFor(() => expect(result.current.isError).toBe(true));
+
+		window.dispatchEvent(new Event('pageshow'));
+		await act(async () => {
+			await queryClient.refetchQueries({ queryKey: ['stuckRequests'] });
+		});
+
+		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1), REPORT_WAIT);
+		expect(vi.mocked(Sentry.captureException).mock.calls[0][1]).toMatchObject({
+			tags: { check: 'stuck-requests' },
+		});
+		await act(async () => {
+			await queryClient.refetchQueries({ queryKey: ['stuckRequests'] });
+		});
+		await pastReportDelay();
+		expect(Sentry.captureException).toHaveBeenCalledTimes(1);
 	});
 });

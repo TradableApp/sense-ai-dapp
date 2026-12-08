@@ -18,6 +18,7 @@ import {
 	readFeeTokenVerdict,
 } from '@/lib/feeTokenCheck';
 import { describeFailure, failureReport } from '@/lib/feeTokenCheckFailure';
+import { cancelPendingReports, reportOnceUnlessLeaving } from '@/lib/pageLeaving';
 
 type AbiItem = { name?: string; type?: string };
 
@@ -60,23 +61,28 @@ const reported = new Set<string>();
 
 /** Starts reporting afresh, as a page load does. For tests, which share this module. */
 export function forgetReportedFailures(): void {
+	cancelPendingReports(reported);
 	reported.clear();
 }
 
+/**
+ * Sent a moment after the failure, and not at all when the page is being left by then: leaving
+ * rejects the reads in flight (pageLeaving.ts). Every kind is skipped then; a fault that
+ * persists is reported on the next page load.
+ */
 function reportOnce(error: unknown, chainId: number): void {
 	// Never the original error: see feeTokenCheckFailure.ts for what it can carry.
 	const failure = describeFailure(error);
-	const key = `${chainId}:${failure.kind}`;
-	if (reported.has(key)) return;
-	reported.add(key);
-	Sentry.captureException(failureReport(failure), {
-		tags: {
-			check: 'fee-token',
-			failure: failure.kind,
-			chainId: String(chainId),
-			feeToken: FEE_TOKEN.symbol,
-		},
-		fingerprint: ['fee-token-check', failure.kind],
+	reportOnceUnlessLeaving(reported, `${chainId}:${failure.kind}`, () => {
+		Sentry.captureException(failureReport(failure), {
+			tags: {
+				check: 'fee-token',
+				failure: failure.kind,
+				chainId: String(chainId),
+				feeToken: FEE_TOKEN.symbol,
+			},
+			fingerprint: ['fee-token-check', failure.kind],
+		});
 	});
 }
 

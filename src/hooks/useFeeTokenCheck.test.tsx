@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ESCROW_FEE_TOKEN_GETTER } from '@/config/feeTokenConfig';
 import { PAID_ACTIONS } from '@/lib/feeTokenCheck';
+import { pastReportDelay, REPORT_WAIT } from '@/test/reportDelay';
 
 import useFeeTokenCheck, {
 	AWAITING_RECHECK_MS,
@@ -223,7 +224,7 @@ describe('useFeeTokenCheck', () => {
 
 		const { result } = harness();
 
-		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1), REPORT_WAIT);
 		expect(result.current.verdict).toBe('unknown');
 		expect(result.current.blocks('prompt')).toBe(false);
 	});
@@ -251,7 +252,7 @@ describe('useFeeTokenCheck', () => {
 			treasury: new Error('RPC request failed with status 429 - Too Many Requests: slow down'),
 		});
 		const { result } = harness();
-		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1), REPORT_WAIT);
 		expect(result.current.verdict).toBe('unknown');
 		expect(result.current.blocks('prompt')).toBe(false);
 		expect(vi.mocked(Sentry.captureException).mock.calls[0][1]).toMatchObject({
@@ -292,7 +293,7 @@ describe('useFeeTokenCheck', () => {
 	it('reports the same failure once, however often the read is repeated', async () => {
 		chainAnswers({ treasury: new Error('repeated: node unreachable') });
 		const { queryClient } = harness();
-		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1), REPORT_WAIT);
 		await refetch(queryClient);
 		await refetch(queryClient);
 		expect(Sentry.captureException).toHaveBeenCalledTimes(1);
@@ -306,7 +307,7 @@ describe('useFeeTokenCheck', () => {
 
 		harness();
 
-		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1), REPORT_WAIT);
 		const [sent, context] = vi.mocked(Sentry.captureException).mock.calls[0];
 		expect(sent).not.toBe(original);
 		expect((sent as Error).message).toBe('rpc: RPC Error from <url>');
@@ -316,12 +317,12 @@ describe('useFeeTokenCheck', () => {
 	it('reports failures of a different kind apart', async () => {
 		chainAnswers({ treasury: new TypeError('Failed to fetch') });
 		const { queryClient } = harness();
-		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1), REPORT_WAIT);
 		chainAnswers({ treasury: new Error('Cannot decode zero data ("0x") with ABI parameters.') });
 
 		await refetch(queryClient);
 
-		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(2), REPORT_WAIT);
 		const fingerprints = vi
 			.mocked(Sentry.captureException)
 			.mock.calls.map(([, context]) => (context as { fingerprint: string[] }).fingerprint);
@@ -334,7 +335,7 @@ describe('useFeeTokenCheck', () => {
 	it('reports a failure once when only the batch it came in differs', async () => {
 		chainAnswers({ treasury: new Error('RPC Error from https://a.example/1:\nrequests: [1]') });
 		const { queryClient } = harness();
-		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1), REPORT_WAIT);
 		chainAnswers({ treasury: new Error('RPC Error from https://b.example/2:\nrequests: [2]') });
 
 		await refetch(queryClient);
@@ -347,7 +348,7 @@ describe('useFeeTokenCheck', () => {
 			treasury: new Error('RPC request failed with status 500 - Internal: request id 7f1'),
 		});
 		const { queryClient } = harness();
-		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1), REPORT_WAIT);
 		chainAnswers({
 			treasury: new Error('RPC request failed with status 500 - Internal: request id 9c4'),
 		});
@@ -360,12 +361,12 @@ describe('useFeeTokenCheck', () => {
 	it('reports a failure again after a new page load, even with the same words', async () => {
 		chainAnswers({ treasury: new Error('same words') });
 		harness();
-		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1), REPORT_WAIT);
 		cleanup();
 
 		forgetReportedFailures();
 		harness();
-		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(2), REPORT_WAIT);
 	});
 
 	it('reads nothing, reports nothing and stops nothing on a chain the build has no contracts for', async () => {
@@ -434,7 +435,7 @@ describe('waiting for the first answer', () => {
 		chainAnswers({ treasury: new Error('RPC request failed with status 429') });
 		const { result } = awaitingHarness();
 
-		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1), REPORT_WAIT);
 		expect(result.current.check.verdict).toBe('unknown');
 		expect(result.current.awaiting).toBe(true);
 	});
@@ -519,7 +520,7 @@ describe('asking again while there is no first answer', () => {
 	it('asks again after a failed first read, and lifts the hold when an answer comes', async () => {
 		failing();
 		const { result } = awaitingHarness();
-		await vi.waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1));
+		await vi.waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1), REPORT_WAIT);
 		const before = reads();
 		chainAnswers();
 
@@ -535,7 +536,7 @@ describe('asking again while there is no first answer', () => {
 	it('does not ask while the page is hidden', async () => {
 		failing();
 		awaitingHarness();
-		await vi.waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1));
+		await vi.waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1), REPORT_WAIT);
 		const before = reads();
 		vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
 
@@ -564,7 +565,7 @@ describe('asking again while there is no first answer', () => {
 	it('asks at once when asked, as a press on the held submit does', async () => {
 		failing();
 		const { result } = awaitingHarness();
-		await vi.waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1));
+		await vi.waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1), REPORT_WAIT);
 		chainAnswers();
 
 		await act(async () => {
@@ -636,5 +637,77 @@ describe('the five-minute recheck', () => {
 
 		await vi.waitFor(() => expect(result.current.verdict).toBe('ok'));
 		expect(result.current.blocks('prompt')).toBe(false);
+	});
+});
+
+// A reload, a close or a navigation made just after the page loaded rejects every read in
+// flight: that is the page going, not the node failing.
+describe('a failed read while the page is being left', () => {
+	const failedReads = (queryClient: QueryClient) =>
+		queryClient.getQueryCache().findAll({ queryKey: ['feeTokenCheck'] })[0]?.state
+			.errorUpdateCount ?? 0;
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		forgetReportedFailures();
+		onChain(CHAIN_ID);
+	});
+	afterEach(() => {
+		cleanup();
+		window.dispatchEvent(new Event('pageshow'));
+	});
+
+	it('is not reported after pagehide, and still fails the read', async () => {
+		chainAnswers({ treasury: new TypeError('Failed to fetch') });
+		window.dispatchEvent(new Event('pagehide'));
+
+		const { result, queryClient } = harness();
+		await waitFor(() => expect(failedReads(queryClient)).toBe(1));
+		await pastReportDelay();
+
+		expect(Sentry.captureException).not.toHaveBeenCalled();
+		expect(result.current.verdict).toBe('unknown');
+	});
+
+	// A browser may deliver the cut read's rejection first and fire pagehide after it.
+	it('is not reported when pagehide comes just after the failed read', async () => {
+		chainAnswers({ treasury: new TypeError('Failed to fetch') });
+		const { queryClient } = harness();
+		await waitFor(() => expect(failedReads(queryClient)).toBe(1));
+
+		window.dispatchEvent(new Event('pagehide'));
+		await pastReportDelay();
+
+		expect(Sentry.captureException).not.toHaveBeenCalled();
+	});
+
+	// Every kind, not only a network one: a fault that persists is reported on the next load.
+	it('is not reported for a failure of another kind either', async () => {
+		chainAnswers({ treasury: new Error('returned no data ("0x")') });
+		window.dispatchEvent(new Event('pagehide'));
+
+		const { queryClient } = harness();
+		await waitFor(() => expect(failedReads(queryClient)).toBe(1));
+		await pastReportDelay();
+
+		expect(Sentry.captureException).not.toHaveBeenCalled();
+	});
+
+	it('is reported once after the page is shown again, the skipped report not using up the slot', async () => {
+		chainAnswers({ treasury: new TypeError('Failed to fetch') });
+		window.dispatchEvent(new Event('pagehide'));
+		const { queryClient } = harness();
+		await waitFor(() => expect(failedReads(queryClient)).toBe(1));
+
+		window.dispatchEvent(new Event('pageshow'));
+		await refetch(queryClient);
+
+		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1), REPORT_WAIT);
+		expect(vi.mocked(Sentry.captureException).mock.calls[0][1]).toMatchObject({
+			tags: { check: 'fee-token' },
+		});
+		await refetch(queryClient);
+		await pastReportDelay();
+		expect(Sentry.captureException).toHaveBeenCalledTimes(1);
 	});
 });

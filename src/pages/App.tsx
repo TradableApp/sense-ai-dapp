@@ -18,6 +18,7 @@ import Auth from '@/features/auth/Auth';
 import ProtectedRoute from '@/features/auth/ProtectedRoute';
 import { useSession } from '@/features/auth/SessionProvider';
 import useNetwork from '@/hooks/useNetwork';
+import useOrientationLock from '@/hooks/useOrientationLock';
 import { loadState, saveState } from '@/lib/browserStorage';
 import { loadTelegramWebApp } from '@/lib/telegramWebApp';
 import { setAppError, setFirebaseReady, setThirdwebReady } from '@/store/appSlice';
@@ -58,6 +59,8 @@ export default function App() {
 
 	useNetwork();
 
+	const applyOrientationLock = useOrientationLock();
+
 	const handleDeviceScreen = useCallback(() => {
 		const { innerWidth: width, innerHeight: height } = window;
 		const orientation = width > height ? 'landscape' : 'portrait';
@@ -72,18 +75,8 @@ export default function App() {
 			}),
 		);
 
-		const isMobileScreen = Math.min(width, height) < 640;
-
-		try {
-			if (isMobileScreen && window.screen.orientation && window.screen.orientation.lock) {
-				window.screen.orientation.lock('portrait');
-			} else if (!isMobileScreen && window.screen.orientation && window.screen.orientation.unlock) {
-				window.screen.orientation.unlock();
-			}
-		} catch (error) {
-			console.warn('Could not lock/unlock screen orientation:', error);
-		}
-	}, [dispatch]);
+		applyOrientationLock(width, height);
+	}, [dispatch, applyOrientationLock]);
 
 	useEffect(() => {
 		handleDeviceScreen();
