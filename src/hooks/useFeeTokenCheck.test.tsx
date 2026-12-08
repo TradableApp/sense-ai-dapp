@@ -638,3 +638,47 @@ describe('the five-minute recheck', () => {
 		expect(result.current.blocks('prompt')).toBe(false);
 	});
 });
+
+// A reload, a close or a navigation made just after the page loaded rejects every read in
+// flight: that is the page going, not the node failing.
+describe('a failed read while the page is being left', () => {
+	const failedReads = (queryClient: QueryClient) =>
+		queryClient.getQueryCache().findAll({ queryKey: ['feeTokenCheck'] })[0]?.state
+			.errorUpdateCount ?? 0;
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		forgetReportedFailures();
+		onChain(CHAIN_ID);
+	});
+	afterEach(() => {
+		cleanup();
+		window.dispatchEvent(new Event('pageshow'));
+	});
+
+	it('is not reported after pagehide, and still fails the read', async () => {
+		chainAnswers({ treasury: new TypeError('Failed to fetch') });
+		window.dispatchEvent(new Event('pagehide'));
+
+		const { result, queryClient } = harness();
+		await waitFor(() => expect(failedReads(queryClient)).toBe(1));
+
+		expect(Sentry.captureException).not.toHaveBeenCalled();
+		expect(result.current.verdict).toBe('unknown');
+	});
+
+	it('is reported once the page is shown again, the skipped report not counting as sent', async () => {
+		chainAnswers({ treasury: new TypeError('Failed to fetch') });
+		window.dispatchEvent(new Event('pagehide'));
+		const { queryClient } = harness();
+		await waitFor(() => expect(failedReads(queryClient)).toBe(1));
+
+		window.dispatchEvent(new Event('pageshow'));
+		await refetch(queryClient);
+
+		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1));
+		expect(vi.mocked(Sentry.captureException).mock.calls[0][1]).toMatchObject({
+			tags: { check: 'fee-token' },
+		});
+	});
+});

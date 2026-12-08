@@ -477,6 +477,36 @@ describe('syncWithRemote — mirror-first payload reads', () => {
 		);
 	});
 
+	it('sends the storage outage to Sentry once per page load, while every pass still counts it and holds the cursor', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string) =>
+				String(url).startsWith(MIRROR)
+					? { ok: false, status: 404, text: async () => '' }
+					: { ok: false, status: 503, text: async () => '' },
+			),
+		);
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+		const syncWithRemote = await importSync();
+		const first = await syncWithRemote(sessionKey, OWNER);
+		const second = await syncWithRemote(sessionKey, OWNER);
+		const third = await syncWithRemote(sessionKey, OWNER);
+
+		expect([first, second, third]).toEqual([
+			{ unavailablePayloads: 3, graphUnavailable: false },
+			{ unavailablePayloads: 3, graphUnavailable: false },
+			{ unavailablePayloads: 3, graphUnavailable: false },
+		]);
+		expect(mockDb.userMetadata.put).not.toHaveBeenCalled();
+		expect(captureMessageMock).toHaveBeenCalledTimes(1);
+		// The console line is one per pass, as before: it is the pass's own record.
+		expect(
+			warn.mock.calls.filter(([line]) => String(line).includes('payload(s) unavailable')),
+		).toHaveLength(3);
+		warn.mockRestore();
+	});
+
 	it('still reports the unavailable count when a later step throws', async () => {
 		// Mirror serves the conversation and metadata, the message is unavailable, and
 		// then the cache write blows up: the caller must not be told "all clear".

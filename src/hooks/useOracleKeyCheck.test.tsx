@@ -192,3 +192,57 @@ describe('useOracleKeyCheck', () => {
 		await waitFor(() => expect(result.current).toBe('match'));
 	});
 });
+
+// A reload, a close or a navigation made just after the page loaded rejects every read in
+// flight: that is the page going, not the node failing.
+describe('useOracleKeyCheck while the page is being left', () => {
+	const failedReads = (queryClient: QueryClient) =>
+		queryClient.getQueryCache().findAll({ queryKey: ['oracleKeyCheck'] })[0]?.state
+			.errorUpdateCount ?? 0;
+
+	afterEach(() => {
+		window.dispatchEvent(new Event('pageshow'));
+	});
+
+	it('does not report a failed read after pagehide, and the read still fails', async () => {
+		chainPublishes(new TypeError('Failed to fetch'));
+		window.dispatchEvent(new Event('pagehide'));
+
+		const { result, queryClient } = harness();
+		await waitFor(() => expect(failedReads(queryClient)).toBe(1));
+
+		expect(Sentry.captureException).not.toHaveBeenCalled();
+		expect(result.current).toBe('unknown');
+	});
+
+	it('reports the failed read once the page is shown again, the skipped report not counting as sent', async () => {
+		chainPublishes(new TypeError('Failed to fetch'));
+		window.dispatchEvent(new Event('pagehide'));
+		const { queryClient } = harness();
+		await waitFor(() => expect(failedReads(queryClient)).toBe(1));
+
+		window.dispatchEvent(new Event('pageshow'));
+		await act(async () => {
+			await queryClient.refetchQueries({ queryKey: ['oracleKeyCheck'] }).catch(() => undefined);
+		});
+
+		await waitFor(() => expect(Sentry.captureException).toHaveBeenCalledTimes(1));
+		expect((vi.mocked(Sentry.captureException).mock.calls[0][0] as Error).name).toBe(
+			'OracleKeyCheckFailure',
+		);
+	});
+
+	// A verdict is an answer the chain gave, not a read the page cut short.
+	it('still reports a verdict that switches actions off', async () => {
+		chainPublishes(OTHER_KEY);
+		window.dispatchEvent(new Event('pagehide'));
+
+		const { result } = harness();
+		await waitFor(() => expect(result.current).toBe('mismatch'));
+
+		expect(Sentry.captureException).toHaveBeenCalledTimes(1);
+		expect((vi.mocked(Sentry.captureException).mock.calls[0][0] as Error).name).toBe(
+			'OracleKeyCheckVerdict',
+		);
+	});
+});

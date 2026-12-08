@@ -427,3 +427,40 @@ describe('a stuck request whose refund hour passes while the page is open', () =
 		]);
 	});
 });
+
+// A reload, a close or a navigation made just after the page loaded rejects every read in
+// flight: that is the page going, not the subgraph or the node failing.
+describe('a failed read while the page is being left', () => {
+	afterEach(() => {
+		window.dispatchEvent(new Event('pageshow'));
+	});
+
+	it('is not reported after pagehide, and still fails the query', async () => {
+		const useStuckRequests = await loadHook();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		window.dispatchEvent(new Event('pagehide'));
+
+		const { result } = render(useStuckRequests, queryClient);
+		await waitFor(() => expect(result.current.isError).toBe(true));
+
+		expect(Sentry.captureException).not.toHaveBeenCalled();
+	});
+
+	it('is reported once the page is shown again, the skipped report not counting as sent', async () => {
+		const useStuckRequests = await loadHook();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		window.dispatchEvent(new Event('pagehide'));
+		const { result } = render(useStuckRequests, queryClient);
+		await waitFor(() => expect(result.current.isError).toBe(true));
+
+		window.dispatchEvent(new Event('pageshow'));
+		await act(async () => {
+			await queryClient.refetchQueries({ queryKey: ['stuckRequests'] });
+		});
+
+		expect(Sentry.captureException).toHaveBeenCalledTimes(1);
+		expect(vi.mocked(Sentry.captureException).mock.calls[0][1]).toMatchObject({
+			tags: { check: 'stuck-requests' },
+		});
+	});
+});

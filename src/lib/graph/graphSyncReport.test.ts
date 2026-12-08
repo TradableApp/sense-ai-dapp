@@ -45,3 +45,38 @@ describe('reportGraphFetchFailed', () => {
 		).not.toThrow();
 	});
 });
+
+// A reload, a close or a navigation made just after the page loaded rejects every request in
+// flight: that is the page going, not The Graph failing.
+describe('reportGraphFetchFailed while the page is being left', () => {
+	afterEach(() => {
+		window.dispatchEvent(new Event('pageshow'));
+	});
+
+	it('is sent while the page is shown', () => {
+		reportGraphFetchFailed(new GraphFetchFailed('conversations', 'request'));
+
+		expect(Sentry.captureException).toHaveBeenCalledTimes(1);
+	});
+
+	it('is not sent after pagehide', () => {
+		window.dispatchEvent(new Event('pagehide'));
+
+		reportGraphFetchFailed(new GraphFetchFailed('conversations', 'request'));
+
+		expect(Sentry.captureException).not.toHaveBeenCalled();
+	});
+
+	it('is sent again once the page is shown again, the skipped report not counting as sent', () => {
+		window.dispatchEvent(new Event('pagehide'));
+		reportGraphFetchFailed(new GraphFetchFailed('conversations', 'request'));
+
+		window.dispatchEvent(new Event('pageshow'));
+		reportGraphFetchFailed(new GraphFetchFailed('conversations', 'request'));
+
+		expect(Sentry.captureException).toHaveBeenCalledTimes(1);
+		expect(vi.mocked(Sentry.captureException).mock.calls[0][1]).toMatchObject({
+			tags: { check: 'graph-sync', list: 'conversations', reason: 'request' },
+		});
+	});
+});
