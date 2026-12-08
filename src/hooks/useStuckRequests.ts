@@ -13,6 +13,7 @@ import type {
 	GetStuckPaymentsQuery,
 	GetStuckPaymentsQueryVariables,
 } from '@/lib/graph/query-types';
+import isPageLeaving from '@/lib/pageLeaving';
 import {
 	escrowEntryFrom,
 	fetchPendingPayments,
@@ -62,6 +63,8 @@ let hasReportedFailure = false;
  * GraphQL client's messages carry the endpoint URL and the call data.
  */
 function reportFailure(error: unknown): void {
+	// A page being left rejects its reads: not sent, and not counted as sent (pageLeaving.ts).
+	if (isPageLeaving()) return;
 	if (hasReportedFailure) return;
 	hasReportedFailure = true;
 	try {

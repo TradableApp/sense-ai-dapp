@@ -26,6 +26,7 @@ import { writeMessageCache } from './messageCacheStore';
 import { fetchPayload, type PayloadFetchDeps, type PayloadStorageConfig } from './payloadStorage';
 import { withCheckedAnswerAttempt } from './reasoningAttempts';
 import { mergeSearchIndexDeltas } from './searchService';
+import { reportStorageDegraded } from './storageDegradedReport';
 import {
 	conversationFileFits,
 	messageFileFits,
@@ -629,13 +630,8 @@ export default async function syncWithRemote(
 			console.warn(
 				`[syncService] ${unavailablePayloads} payload(s) unavailable from every storage source; will retry next sync.`,
 			);
-			// Breadcrumbs only surface attached to a later error; this makes the outage an
-			// issue of its own that can alert. One fingerprint so every pass groups together.
-			Sentry.captureMessage('payload storage degraded: sync cursor held', {
-				level: 'warning',
-				fingerprint: ['payload-storage-degraded'],
-				extra: { unavailablePayloads },
-			});
+			// An issue of its own that can alert, sent once per page load (storageDegradedReport.ts).
+			reportStorageDegraded(unavailablePayloads);
 		}
 
 		// 4. Prepare all fetched data for bulk insertion into IndexedDB.

@@ -12,6 +12,7 @@ import {
 	type OracleKeyVerdict,
 	readOracleKeyVerdict,
 } from '@/lib/oracleKeyCheck';
+import isPageLeaving from '@/lib/pageLeaving';
 
 type AbiItem = { name?: string; type?: string };
 
@@ -43,6 +44,9 @@ function reportOnce(key: string, report: () => void): void {
 
 /** A failed read, by its kind only: never the error, its message, a key or a URL. */
 function reportFailure(error: unknown, chainId: number): void {
+	// A page being left rejects its reads: not sent, and not counted as sent (pageLeaving.ts).
+	// A verdict is the chain's answer, not a cut-short read, and is still reported.
+	if (isPageLeaving()) return;
 	const { kind } = describeFailure(error);
 	reportOnce(`${chainId}:failure:${kind}`, () => {
 		const failure = new Error(kind);

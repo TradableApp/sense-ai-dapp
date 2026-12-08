@@ -10,11 +10,15 @@
  */
 import * as Sentry from '@sentry/react';
 
+import isPageLeaving from '@/lib/pageLeaving';
+
 import type GraphFetchFailed from './GraphFetchFailed';
 
 const reported = new Set<string>();
 
 export function reportGraphFetchFailed(failure: GraphFetchFailed): void {
+	// A page being left rejects its requests: not sent, and not counted as sent (pageLeaving.ts).
+	if (isPageLeaving()) return;
 	const key = `${failure.list}:${failure.reason}`;
 	if (reported.has(key)) return;
 	reported.add(key);

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { isPageLeaving } from './pageLeaving';
+import isPageLeaving from './pageLeaving';
 
 afterEach(() => {
 	window.dispatchEvent(new Event('pageshow'));

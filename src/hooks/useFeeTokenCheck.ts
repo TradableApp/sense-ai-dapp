@@ -18,6 +18,7 @@ import {
 	readFeeTokenVerdict,
 } from '@/lib/feeTokenCheck';
 import { describeFailure, failureReport } from '@/lib/feeTokenCheckFailure';
+import isPageLeaving from '@/lib/pageLeaving';
 
 type AbiItem = { name?: string; type?: string };
 
@@ -64,6 +65,8 @@ export function forgetReportedFailures(): void {
 }
 
 function reportOnce(error: unknown, chainId: number): void {
+	// A page being left rejects its reads: not sent, and not counted as sent (pageLeaving.ts).
+	if (isPageLeaving()) return;
 	// Never the original error: see feeTokenCheckFailure.ts for what it can carry.
 	const failure = describeFailure(error);
 	const key = `${chainId}:${failure.kind}`;

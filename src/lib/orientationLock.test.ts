@@ -127,19 +127,23 @@ describe('when the lock is asked for', () => {
 	});
 
 	it('keeps lock() bound to its orientation object', () => {
-		const calledOn: unknown[] = [];
-		const orientation: OrientationControl = {
-			lock(this: unknown) {
-				calledOn.push(this);
+		// A browser method called without its object throws; this one does the same.
+		class FakeOrientation implements OrientationControl {
+			locks = 0;
+
+			lock() {
+				this.locks += 1;
 				return Promise.resolve();
-			},
-			unlock: vi.fn(),
-		};
+			}
+
+			unlock = vi.fn();
+		}
+		const orientation = new FakeOrientation();
 		const apply = createOrientationLocker(() => orientation);
 
 		apply(PHONE.width, PHONE.height);
 
-		expect(calledOn).toEqual([orientation]);
+		expect(orientation.locks).toBe(1);
 	});
 });
 
