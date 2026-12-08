@@ -31,15 +31,15 @@ vi.mock('@/config/contracts', () => ({
 
 const SECRET = 'https://rpc.example/key-123';
 
-let loaded: typeof import('./useStuckRequests') | undefined;
+let current: typeof import('./useStuckRequests') | undefined;
 
 /** A fresh module, as a new page load, with nothing left waiting to report from the last. */
 async function loadModule() {
-	loaded?.forgetStuckRequestReports();
+	current?.forgetStuckRequestReports();
 	vi.resetModules();
 	vi.stubEnv('VITE_THE_GRAPH_API_URL', 'https://graph.example');
-	loaded = await import('./useStuckRequests');
-	return loaded;
+	current = await import('./useStuckRequests');
+	return current;
 }
 
 async function loadHook() {

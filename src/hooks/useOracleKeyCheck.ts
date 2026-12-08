@@ -12,7 +12,7 @@ import {
 	type OracleKeyVerdict,
 	readOracleKeyVerdict,
 } from '@/lib/oracleKeyCheck';
-import isPageLeaving from '@/lib/pageLeaving';
+import { cancelPendingReports, reportOnceUnlessLeaving } from '@/lib/pageLeaving';
 
 type AbiItem = { name?: string; type?: string };
 
@@ -33,6 +33,7 @@ const reported = new Set<string>();
 
 /** Starts reporting afresh, as a page load does. For tests, which share this module. */
 export function forgetReportedOracleKeyChecks(): void {
+	cancelPendingReports(reported);
 	reported.clear();
 }
 
@@ -42,13 +43,16 @@ function reportOnce(key: string, report: () => void): void {
 	report();
 }
 
-/** A failed read, by its kind only: never the error, its message, a key or a URL. */
+/**
+ * A failed read, by its kind only: never the error, its message, a key or a URL. Sent a moment
+ * after the failure, and not at all when the page is being left by then: leaving rejects the
+ * reads in flight (pageLeaving.ts). Every kind is skipped then; a fault that persists is
+ * reported on the next page load. A verdict is the chain's answer, not a cut-short read, and is
+ * sent at once as before.
+ */
 function reportFailure(error: unknown, chainId: number): void {
-	// A page being left rejects its reads: not sent, and not counted as sent (pageLeaving.ts).
-	// A verdict is the chain's answer, not a cut-short read, and is still reported.
-	if (isPageLeaving()) return;
 	const { kind } = describeFailure(error);
-	reportOnce(`${chainId}:failure:${kind}`, () => {
+	reportOnceUnlessLeaving(reported, `${chainId}:failure:${kind}`, () => {
 		const failure = new Error(kind);
 		failure.name = 'OracleKeyCheckFailure';
 		Sentry.captureException(failure, {

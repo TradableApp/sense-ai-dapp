@@ -9,7 +9,7 @@ import isPageLeaving, {
 const show = () => window.dispatchEvent(new Event('pageshow'));
 const hide = () => window.dispatchEvent(new Event('pagehide'));
 
-function setVisibility(state: DocumentVisibilityState) {
+function setVisibility(state: 'visible' | 'hidden') {
 	Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
 	document.dispatchEvent(new Event('visibilitychange'));
 }
@@ -66,12 +66,12 @@ describe('isPageLeaving', () => {
 
 describe('reportOnceUnlessLeaving', () => {
 	let reported: Set<string>;
-	let send: ReturnType<typeof vi.fn>;
+	let send: ReturnType<typeof vi.fn<() => void>>;
 
 	beforeEach(() => {
 		vi.useFakeTimers();
 		reported = new Set();
-		send = vi.fn();
+		send = vi.fn<() => void>();
 	});
 
 	afterEach(() => {

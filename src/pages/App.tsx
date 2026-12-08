@@ -18,8 +18,8 @@ import Auth from '@/features/auth/Auth';
 import ProtectedRoute from '@/features/auth/ProtectedRoute';
 import { useSession } from '@/features/auth/SessionProvider';
 import useNetwork from '@/hooks/useNetwork';
+import useOrientationLock from '@/hooks/useOrientationLock';
 import { loadState, saveState } from '@/lib/browserStorage';
-import { createOrientationLocker } from '@/lib/orientationLock';
 import { loadTelegramWebApp } from '@/lib/telegramWebApp';
 import { setAppError, setFirebaseReady, setThirdwebReady } from '@/store/appSlice';
 import { setDeviceInfo, setDeviceScreen, setPwa } from '@/store/deviceSlice';
@@ -59,8 +59,7 @@ export default function App() {
 
 	useNetwork();
 
-	// One per mounted app, so it remembers the screen class it last asked a lock for.
-	const [applyOrientationLock] = useState(() => createOrientationLocker());
+	const applyOrientationLock = useOrientationLock();
 
 	const handleDeviceScreen = useCallback(() => {
 		const { innerWidth: width, innerHeight: height } = window;

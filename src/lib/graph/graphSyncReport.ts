@@ -10,31 +10,30 @@
  */
 import * as Sentry from '@sentry/react';
 
-import isPageLeaving from '@/lib/pageLeaving';
+import { cancelPendingReports, reportOnceUnlessLeaving } from '@/lib/pageLeaving';
 
 import type GraphFetchFailed from './GraphFetchFailed';
 
 const reported = new Set<string>();
 
+/**
+ * Sent a moment after the failure, and not at all when the page is being left by then: leaving
+ * rejects the requests in flight (pageLeaving.ts). Every reason is skipped then; a fault that
+ * persists is reported on the next page load.
+ */
 export function reportGraphFetchFailed(failure: GraphFetchFailed): void {
-	// A page being left rejects its requests: not sent, and not counted as sent (pageLeaving.ts).
-	if (isPageLeaving()) return;
-	const key = `${failure.list}:${failure.reason}`;
-	if (reported.has(key)) return;
-	reported.add(key);
-	try {
+	const { list, reason, causeName } = failure;
+	reportOnceUnlessLeaving(reported, `${list}:${reason}`, () => {
 		const error = new Error(
-			`The history could not be read from The Graph (${failure.list}, ${failure.reason}); the sync cursor is held.`,
+			`The history could not be read from The Graph (${list}, ${reason}); the sync cursor is held.`,
 		);
 		error.name = 'GraphSyncFailure';
 		Sentry.captureException(error, {
-			tags: { check: 'graph-sync', list: failure.list, reason: failure.reason },
-			extra: { errorName: failure.causeName ?? 'none' },
-			fingerprint: ['graph-sync-failed', failure.list, failure.reason],
+			tags: { check: 'graph-sync', list, reason },
+			extra: { errorName: causeName ?? 'none' },
+			fingerprint: ['graph-sync-failed', list, reason],
 		});
-	} catch {
-		// Nothing else to do: the cursor is already held and the user already told.
-	}
+	});
 }
 
 /**
@@ -69,5 +68,6 @@ export function reportGraphTimeAhead(kind: GraphTimeAheadKind): void {
 
 /** Starts reporting afresh, as a page load does. For tests, which share this module. */
 export function forgetGraphSyncReports(): void {
+	cancelPendingReports(reported);
 	reported.clear();
 }
