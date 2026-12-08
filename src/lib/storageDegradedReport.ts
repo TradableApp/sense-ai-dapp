@@ -5,6 +5,9 @@
  * pass still writes its console line and holds the cursor; only this report is once per load,
  * since a held cursor finds the same payloads missing on every pass.
  *
+ * "Once per page load" is once for this load of the scripts, as for the other reports: a page
+ * restored from the back/forward cache keeps what it has already reported.
+ *
  * It carries the count only: never a CID or the wallet. A report never throws.
  */
 import * as Sentry from '@sentry/react';

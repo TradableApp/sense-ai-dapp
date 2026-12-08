@@ -33,7 +33,11 @@ const SECRET = 'https://rpc.example/key-123';
 
 let current: typeof import('./useStuckRequests') | undefined;
 
-/** A fresh module, as a new page load, with nothing left waiting to report from the last. */
+/**
+ * A fresh module, as a new page load, with nothing left waiting to report from the last. Each
+ * load also loads the page-leaving module afresh, whose window listeners from earlier loads stay
+ * registered; they only set flags in modules nothing reads any more.
+ */
 async function loadModule() {
 	current?.forgetStuckRequestReports();
 	vi.resetModules();
