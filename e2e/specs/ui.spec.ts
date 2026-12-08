@@ -28,10 +28,7 @@ test.describe('Splash and initial render', () => {
 		await page.waitForLoadState('domcontentloaded');
 
 		const meaningful = errors.filter(
-			e =>
-				!e.includes('ResizeObserver') &&
-				!e.includes('Non-Error promise rejection') &&
-				!e.includes('screen.orientation'),
+			e => !e.includes('ResizeObserver') && !e.includes('Non-Error promise rejection'),
 		);
 		expect(meaningful).toHaveLength(0);
 	});
@@ -87,10 +84,7 @@ test.describe('Public pages', () => {
 		}
 
 		const meaningful = errors.filter(
-			e =>
-				!e.includes('ResizeObserver') &&
-				!e.includes('Non-Error promise rejection') &&
-				!e.includes('screen.orientation'),
+			e => !e.includes('ResizeObserver') && !e.includes('Non-Error promise rejection'),
 		);
 		expect(meaningful).toHaveLength(0);
 	});
