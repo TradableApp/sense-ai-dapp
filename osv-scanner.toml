@@ -91,3 +91,8 @@ reason = "uuid 8.3.2, uuid 9.0.1: required as ^8 by @metamask/sdk and ^9 by @met
 id = "GHSA-mrhx-c7xc-m3w5"
 effectiveUntil = 2027-02-28
 reason = "zod 3.22.4, 3.25.75, 3.25.76: required as zod 3 by thirdweb (exactly), x402, @coinbase/cdp-sdk and @reown/appkit-wallet; fixed only in zod 4.6.6, and no zod 3 release has the fix. Zod 3 code is in the shipped bundle through these wallet libraries. The app's own validation uses zod 4.6.7."
+
+[[IgnoredVulns]]
+id = "GHSA-rfgr-cjwv-66j6"
+effectiveUntil = 2027-02-28
+reason = "semver 7.8.4: pinned exactly by @hey-api/shared 0.5.0, its newest release; fixed in 7.8.6. It comes with @hey-api/openapi-ts, a code generator that @hey-api/client-fetch (thirdweb's engine client) names as a peer and never imports. Nothing here runs it or passes it a version range; not in the shipped bundle. The other semver copies are 6.3.2 and 7.8.6, which have the fix."
