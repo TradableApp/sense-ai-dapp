@@ -10,7 +10,7 @@ import svgr from 'vite-plugin-svgr';
 
 import { assertFeeTokenConfig } from './src/config/feeTokenConfig';
 import { assertReasoningStreamConfig } from './src/config/reasoningStreamConfig';
-import { sentryReleaseFor } from './src/config/sentryRelease';
+import { assertSentryReleaseConfig, sentryReleaseFor } from './src/config/sentryRelease';
 import { assertLocalStoreConfig } from './src/lib/localStoreName';
 
 /** The checkout's own commit; none on a machine with no git or in a folder that is not a checkout. */
@@ -28,11 +28,13 @@ function checkoutCommit(): string | undefined {
 
 /**
  * The release this build names: from the commit CI builds, else from the checkout's own. With
- * neither the build still goes through and names none, and says so: the page then sends no
- * session and its errors are grouped under no release.
+ * neither a mainnet build or dev server stops (when `checked`, as for the other build checks);
+ * any other build goes through, names none, and says so: the page then sends no session and its
+ * errors are grouped under no release.
  */
-function buildRelease(): string | undefined {
+function buildRelease(mode: string, checked: boolean): string | undefined {
 	const release = sentryReleaseFor(process.env.GITHUB_SHA) ?? sentryReleaseFor(checkoutCommit());
+	if (checked) assertSentryReleaseConfig(mode, release);
 	if (release === undefined) {
 		console.warn(
 			'No Sentry release for this build: GITHUB_SHA names no commit and git gave none. The page will send no session.',
@@ -46,7 +48,8 @@ export default defineConfig(({ mode, isPreview }) => {
 	// A build or dev server that cannot name its local store stops here, with the reason.
 	// `vite preview` only serves a bundle that already passed this.
 	// So does one that does not name the token that pays its fees, and one whose live reasoning
-	// stream setting is malformed (unset is allowed: the stream is then off).
+	// stream setting is malformed (unset is allowed: the stream is then off). A mainnet one that
+	// names no Sentry release stops in `buildRelease`, below.
 	if (!isPreview) {
 		const env = loadEnv(mode, process.cwd(), 'VITE_');
 		assertLocalStoreConfig(mode, env);
@@ -59,7 +62,7 @@ export default defineConfig(({ mode, isPreview }) => {
 		isProduction &&
 		Boolean(process.env.SENTRY_AUTH_TOKEN && process.env.SENTRY_ORG && process.env.SENTRY_PROJECT);
 
-	const sentryRelease = buildRelease();
+	const sentryRelease = buildRelease(mode, !isPreview);
 
 	return {
 		// Read in `src/config/sentry.ts`. `null` when the commit is not known.
