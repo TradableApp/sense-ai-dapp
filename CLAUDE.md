@@ -203,8 +203,12 @@ Every build and dev server names its Sentry release from the commit it is made f
 `vite.config.ts` from `GITHUB_SHA` or the checkout's `git rev-parse HEAD`, given to the page as
 `__SENTRY_RELEASE__` and to the Sentry upload plugin as its release name). Sentry sends a page
 load's session only for a build that names a release, so a build made with no upload settings (a
-laptop build for the testnet site) still sends it; with no commit to read the build names none,
-prints a warning, and leaves `release` out of `Sentry.init`. The name is the last commit's even
+laptop build for the testnet site) still sends it. With no commit to read, a `mainnet` build or
+dev server stops with the reason (`assertSentryReleaseConfig`, which says to set `GITHUB_SHA` to the
+full commit id or build from a git checkout and never prints what `GITHUB_SHA` held; `vite preview`
+is not checked, and `build-config-checks` runs it through the real Vite configuration); a
+`testnet`, `localnet` or `test` build names none, prints a warning, and leaves `release` out of
+`Sentry.init`. The name is the last commit's even
 when the checkout has uncommitted changes, so a hosted build is made from a clean, pulled checkout.
 The unit tests define none. `T-INIT-06` waits for the session item itself (`carriesSession` in
 `e2e/helpers/sentryRequest.ts`), not for any Sentry request.
