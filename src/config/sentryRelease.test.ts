@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { SENTRY_RELEASE_PREFIX, sentryReleaseFor } from './sentryRelease';
+import {
+	assertSentryReleaseConfig,
+	SENTRY_RELEASE_PREFIX,
+	SentryReleaseConfigError,
+	sentryReleaseFor,
+} from './sentryRelease';
 
 const COMMIT = 'c8313ed0c8313ed0c8313ed0c8313ed0c8313ed0';
 
@@ -22,5 +27,23 @@ describe('sentryReleaseFor', () => {
 		['a commit id with text after it', `${COMMIT} dirty`],
 	])('names no release for %s', (_label, commit) => {
 		expect(sentryReleaseFor(commit)).toBeUndefined();
+	});
+});
+
+describe('assertSentryReleaseConfig', () => {
+	const RELEASE = `${SENTRY_RELEASE_PREFIX}${COMMIT}`;
+
+	it('stops a mainnet build that names no release, saying where the commit comes from', () => {
+		expect(() => assertSentryReleaseConfig('mainnet', undefined)).toThrow(SentryReleaseConfigError);
+		expect(() => assertSentryReleaseConfig('mainnet', undefined)).toThrow(/GITHUB_SHA/);
+		expect(() => assertSentryReleaseConfig('mainnet', undefined)).toThrow(/git checkout/);
+	});
+
+	it('lets a mainnet build through when it names its release', () => {
+		expect(() => assertSentryReleaseConfig('mainnet', RELEASE)).not.toThrow();
+	});
+
+	it.each(['testnet', 'localnet', 'test'])('lets a %s build through with no release', mode => {
+		expect(() => assertSentryReleaseConfig(mode, undefined)).not.toThrow();
 	});
 });

@@ -233,6 +233,60 @@ describe('the release a build names', () => {
 		expect(definedRelease({ command: 'serve' })).toBe(JSON.stringify(`sense-ai-dapp@${COMMIT}`));
 	});
 
+	// A mainnet build is the one users load: with no release its page loads send no session and
+	// its errors are grouped under none, so it stops instead of warning.
+	describe('on mainnet', () => {
+		it('stops a build that can read no commit, with the reason', () => {
+			vi.stubEnv('GITHUB_SHA', '');
+			gitFails();
+
+			expect(() => build({ mode: 'mainnet' })).toThrow(/Sentry release/);
+			expect(() => build({ mode: 'mainnet' })).toThrow(/GITHUB_SHA/);
+		});
+
+		it('stops a dev server the same way', () => {
+			vi.stubEnv('GITHUB_SHA', '');
+			gitFails();
+
+			expect(() => build({ mode: 'mainnet', command: 'serve' })).toThrow(/Sentry release/);
+		});
+
+		it('does not print what GITHUB_SHA held when it is not a commit id', () => {
+			vi.stubEnv('GITHUB_SHA', 'hidden-value');
+			gitFails();
+
+			expect(() => build({ mode: 'mainnet' })).toThrow(/Sentry release/);
+			expect(() => build({ mode: 'mainnet' })).not.toThrow(/hidden-value/);
+		});
+
+		it('lets a build through that names its release', () => {
+			vi.stubEnv('GITHUB_SHA', COMMIT);
+
+			expect(definedRelease({ mode: 'mainnet' })).toBe(JSON.stringify(`sense-ai-dapp@${COMMIT}`));
+		});
+
+		it('does not check a preview, which only serves a bundle that already passed', () => {
+			vi.stubEnv('GITHUB_SHA', '');
+			gitFails();
+			vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+			expect(() => build({ mode: 'mainnet', isPreview: true })).not.toThrow();
+		});
+	});
+
+	it.each(['testnet', 'localnet'])(
+		'still lets a %s build through with a warning when no commit can be read',
+		mode => {
+			vi.stubEnv('VITE_CHAIN_ID', mode === 'localnet' ? '31337' : '84532');
+			vi.stubEnv('GITHUB_SHA', '');
+			gitFails();
+			const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+			expect(definedRelease({ mode })).toBe('null');
+			expect(warn).toHaveBeenCalledWith(expect.stringContaining('Sentry release'));
+		},
+	);
+
 	describe('given to the upload plugin', () => {
 		beforeEach(() => {
 			vi.stubEnv('SENTRY_AUTH_TOKEN', 'token-for-the-test');
