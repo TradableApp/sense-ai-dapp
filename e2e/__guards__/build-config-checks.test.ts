@@ -248,7 +248,9 @@ describe('the release a build names', () => {
 			vi.stubEnv('GITHUB_SHA', '');
 			gitFails();
 
-			expect(() => build({ mode: 'mainnet', command: 'serve' })).toThrow(/Sentry release/);
+			expect(() => build({ mode: 'mainnet', command: 'serve' })).toThrow(
+				/build or dev server must name its Sentry release/,
+			);
 		});
 
 		it('does not print what GITHUB_SHA held when it is not a commit id', () => {

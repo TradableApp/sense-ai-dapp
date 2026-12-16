@@ -35,6 +35,6 @@ const MODES_NEEDING_RELEASE = ['mainnet'];
 export function assertSentryReleaseConfig(mode: string, release: string | undefined): void {
 	if (release !== undefined || !MODES_NEEDING_RELEASE.includes(mode)) return;
 	throw new SentryReleaseConfigError(
-		`A ${mode} build must name its Sentry release: set GITHUB_SHA to the full 40-character commit id it is built from, or build from a git checkout with a commit.`,
+		`A ${mode} build or dev server must name its Sentry release: set GITHUB_SHA to the full 40-character commit id it is made from, or run it from a git checkout with a commit.`,
 	);
 }
