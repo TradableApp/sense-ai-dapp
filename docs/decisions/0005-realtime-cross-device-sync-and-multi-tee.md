@@ -60,8 +60,8 @@ block, and it stays 2 s: a probe per block would be ten times the requests of ev
 here made a contract log watch (`watchContractEvent` on the agent and the escrow) the primary
 trigger. That is not what the dApp does. Watching logs on Base's public endpoint costs one
 `eth_getLogs` per event per block, which tripped its rate limit, and mainnet.base.org refuses
-`eth_getLogs` outright. Instead `useLiveResponse` polls two `eth_call`s on the escrow once per
-block, batched into one request (`src/hooks/liveStateProbe.ts`): `pendingEscrowCount(user)`,
+`eth_getLogs` outright. Instead `useLiveResponse` polls two `eth_call`s on the escrow every
+`LIVE_POLL_INTERVAL_MS` (2 s), batched into one request (`src/hooks/liveStateProbe.ts`): `pendingEscrowCount(user)`,
 which moves when a prompt or regeneration is paid into the escrow and when it is answered,
 cancelled or refunded, and `spendingLimits(user)`, which moves when a limit is set or cancelled
 and whenever a fee is taken from it. A branch, rename or delete is paid straight to the treasury
