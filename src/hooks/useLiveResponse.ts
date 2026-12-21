@@ -54,7 +54,7 @@ function hasPendingAnswer(messages: unknown): boolean {
  * Instead of subscribing to eleven agent/escrow events (one `eth_getLogs` per event per
  * block on the public RPC — the 429 storm of sense-ai-dapp#77, and impossible on
  * mainnet.base.org, which refuses `eth_getLogs`), the hook polls two cheap `eth_call`s
- * once per block through `liveStateProbe`:
+ * every `LIVE_POLL_INTERVAL_MS` through `liveStateProbe`:
  *
  * - `pendingEscrowCount(user)` moves UP on every paid action from any device (prompt,
  *   regeneration, branch, metadata update) and DOWN when the oracle fulfils it or the user
