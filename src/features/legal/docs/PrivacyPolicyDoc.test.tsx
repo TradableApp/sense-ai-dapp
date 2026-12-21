@@ -18,7 +18,8 @@ function sectionText(heading: string): string {
 	const start = headings.find(h => h.textContent?.startsWith(heading));
 	if (!start) throw new Error(`No section headed "${heading}"`);
 	let text = '';
-	for (let node = start.nextElementSibling; node && node.tagName !== 'H4'; ) {
+	let node = start.nextElementSibling;
+	while (node && node.tagName !== 'H4') {
 		text += ` ${node.textContent ?? ''}`;
 		node = node.nextElementSibling;
 	}
@@ -27,6 +28,7 @@ function sectionText(heading: string): string {
 
 describe('PrivacyPolicyDoc', () => {
 	it('names the date it was last updated', () => {
+		// The date is pinned on purpose: a change to the policy's text changes this line with it.
 		expect(policyText()).toContain('Last updated: 21 December 2026');
 	});
 
