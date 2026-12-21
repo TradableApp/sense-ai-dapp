@@ -82,8 +82,9 @@ export default function TermsAndConditionsDoc() {
 				</li>
 				<li>
 					<strong>Cancelling a prompt:</strong> from a few seconds after you send a prompt until it
-					is answered, you can cancel it. The escrow keeps a cancellation fee (or the whole fee, if
-					that is lower) and the rest is returned to your wallet.
+					is answered, you can cancel it. A cancellation fee is taken from the fee the escrow holds
+					(all of it, if it is smaller than the cancellation fee) and the rest is returned to your
+					wallet.
 				</li>
 				<li>
 					<strong>A refund:</strong> if a prompt has not been answered or cancelled one hour after

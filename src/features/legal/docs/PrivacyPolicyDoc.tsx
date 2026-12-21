@@ -148,8 +148,8 @@ export default function PrivacyPolicyDoc() {
 					WalletConnect, that wallet&apos;s own provider is involved too.
 				</li>
 				<li>
-					Base network nodes and the indexing service that lists your conversations receive your
-					wallet address with each read and transaction.
+					Base network nodes and The Graph, the indexing service that lists your conversations,
+					receive your wallet address with each read and transaction.
 				</li>
 				<li>
 					Google Firebase: App Check (with Google reCAPTCHA) checks that requests come from the

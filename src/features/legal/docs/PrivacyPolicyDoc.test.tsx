@@ -120,4 +120,8 @@ describe('PrivacyPolicyDoc', () => {
 		expect(text).toContain('support@tradable.app');
 		expect(text).toContain('We do not and will not sell or deal in your Personal Data.');
 	});
+
+	it('names the indexing service that receives the wallet address', () => {
+		expect(policyText()).toMatch(/The Graph, the indexing service/);
+	});
 });
