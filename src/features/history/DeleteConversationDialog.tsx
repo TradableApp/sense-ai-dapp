@@ -47,8 +47,10 @@ export default function DeleteConversationDialog({
 				<AlertDialogHeader>
 					<AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
 					<AlertDialogDescription>
-						This will permanently delete this conversation. This action requires a transaction and
-						cannot be undone.
+						This hides this conversation in SenseAI on all your devices. Its encrypted messages stay
+						on the public storage network and the blockchain, where nothing can remove them, and
+						only your wallet&apos;s key can read them. Deleting needs a transaction, and its fee is
+						not refunded.
 					</AlertDialogDescription>
 				</AlertDialogHeader>
 				<PaymentsSwitchedOffBanner />

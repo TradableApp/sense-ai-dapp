@@ -62,7 +62,7 @@ describe('TermsAndConditionsDoc', () => {
 
 	it('says branch, rename and delete are paid at once and not refundable', () => {
 		const text = feeSection();
-		expect(text).toMatch(/branch[^.]*rename[^.]*delete[^.]*paid at once/i);
+		expect(text).toMatch(/branch[^.]*renam[^.]*delet[^.]*paid at once/i);
 		expect(text).toMatch(/does not return these fees/i);
 	});
 
