@@ -3,14 +3,7 @@ import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { prepareContractCall, sendAndConfirmTransaction } from 'thirdweb';
-import {
-	type Abi,
-	type AbiFunction,
-	decodeFunctionData,
-	encodeFunctionData,
-	toFunctionSignature,
-	toHex,
-} from 'viem';
+import { type Abi, type AbiFunction, decodeFunctionData, encodeFunctionData, toHex } from 'viem';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import useFeeTokenCheck from '@/hooks/useFeeTokenCheck';
@@ -203,17 +196,6 @@ function abiFunctionsNamed(name: string): AbiFunction[] {
 	);
 }
 
-/** The ABI's canonical signature: name and input types in order, no parameter names. */
-function canonicalSignature(fn: AbiFunction): string {
-	return `${fn.name}(${fn.inputs.map(input => input.type).join(',')})`;
-}
-
-/** The signature a method string names, whether it is a bare name, a signature or a declaration. */
-function signatureOfMethod(method: string, abiFunction: AbiFunction): string {
-	if (!method.includes('(')) return canonicalSignature(abiFunction);
-	return toFunctionSignature(method.startsWith('function ') ? method : `function ${method}`);
-}
-
 async function preparedBy(run: (_m: Mutations) => Promise<unknown>) {
 	const queryClient = new QueryClient({
 		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -226,6 +208,8 @@ async function preparedBy(run: (_m: Mutations) => Promise<unknown>) {
 	await act(async () => {
 		await run(result.current).catch(() => undefined);
 	});
+	// Each test starts its own mutation and the mocks are cleared before every test, so this is
+	// the one call of this test however many tests run over the same table.
 	expect(prepareContractCall).toHaveBeenCalledTimes(1);
 	return vi.mocked(prepareContractCall).mock.calls[0][0] as unknown as {
 		method: string;
@@ -262,19 +246,14 @@ describe('each escrow call the chat prepares matches the synced ABI', () => {
 		]);
 	});
 
-	it.each(CALLS)(
-		'$name names one escrow function by its canonical signature',
-		async ({ run, functionName }) => {
-			const { method } = await preparedBy(run);
+	it.each(CALLS)('$name names exactly one escrow function', async ({ run, functionName }) => {
+		const { method } = await preparedBy(run);
 
-			// A name the ABI overloads would leave thirdweb to pick, so it must name exactly one.
-			const matches = abiFunctionsNamed(method.includes('(') ? method.split('(')[0] : method);
-			expect(matches).toHaveLength(1);
-			const [abiFunction] = matches;
-			expect(abiFunction.name).toBe(functionName);
-			expect(signatureOfMethod(method, abiFunction)).toBe(canonicalSignature(abiFunction));
-		},
-	);
+		// The mutations pass a bare name and leave the types to the ABI. A name the ABI overloads
+		// would leave thirdweb to pick between functions, so the ABI must hold exactly one.
+		expect(method).toBe(functionName);
+		expect(abiFunctionsNamed(method)).toHaveLength(1);
+	});
 
 	it.each(CALLS)(
 		'$name encodes against the ABI and puts each value under its own parameter name',
