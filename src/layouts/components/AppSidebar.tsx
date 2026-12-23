@@ -33,7 +33,7 @@ interface AppSidebarProps extends HTMLAttributes<HTMLDivElement> {}
 
 export default function AppSidebar(props: AppSidebarProps) {
 	return (
-		<Sidebar variant="inset" className="flex flex-col h-screen" {...props}>
+		<Sidebar variant="inset" {...props}>
 			<SidebarHeader className="shrink-0">
 				<SidebarMenu>
 					<SidebarMenuItem>

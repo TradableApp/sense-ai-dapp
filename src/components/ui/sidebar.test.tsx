@@ -1,7 +1,18 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { Sidebar, SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
+import {
+	Sidebar,
+	SidebarContent,
+	SidebarFooter,
+	SidebarGroup,
+	SidebarHeader,
+	SidebarInset,
+	SidebarMenuButton,
+	SidebarMenuSubButton,
+	SidebarProvider,
+	SidebarTrigger,
+} from '@/components/ui/sidebar';
 
 // The sidebar is absolutely positioned (no spacer element), so the inset MUST offset
 // itself by the sidebar's width or page content lays out underneath the sidebar at
@@ -82,5 +93,100 @@ describe('Sidebar / SidebarInset layout contract', () => {
 		// `--collapsed-var` was never defined anywhere, which made the collapsed width
 		// invalid at computed-value time and let the sidebar shrink-wrap its content.
 		expect(screen.getByTestId('sidebar').className).not.toContain('--collapsed-var');
+	});
+});
+
+describe('Sidebar column', () => {
+	afterEach(cleanup);
+
+	it.each(['inset', 'floating'] as const)(
+		'lays the %s sidebar out as a column on desktop, so the footer can sit at the bottom',
+		variant => {
+			render(
+				<SidebarProvider>
+					<Sidebar variant={variant} data-testid="sidebar" />
+				</SidebarProvider>,
+			);
+
+			const { classList } = screen.getByTestId('sidebar');
+			expect(classList.contains('md:flex')).toBe(true);
+			expect(classList.contains('flex-col')).toBe(true);
+			expect(classList.contains('md:block')).toBe(false);
+		},
+	);
+
+	it('gives the content the height left over, as a column that can shrink and scroll', () => {
+		render(<SidebarContent data-testid="content" />);
+
+		expect([...screen.getByTestId('content').classList]).toEqual(
+			expect.arrayContaining(['flex', 'min-h-0', 'flex-1', 'flex-col', 'overflow-auto']),
+		);
+	});
+
+	it('gives the header, groups and footer one padding, so their contents line up', () => {
+		render(
+			<>
+				<SidebarHeader data-testid="header" />
+				<SidebarGroup data-testid="group" />
+				<SidebarFooter data-testid="footer" />
+			</>,
+		);
+
+		['header', 'group', 'footer'].forEach(part => {
+			const padding = [...screen.getByTestId(part).classList].filter(name =>
+				/^p[xytrbl]?-/.test(name),
+			);
+			expect(padding).toEqual(['p-2']);
+		});
+	});
+});
+
+describe('Sidebar buttons', () => {
+	afterEach(cleanup);
+
+	// `data-active` is written as "true" or "false", so a selector on the attribute alone
+	// matches an inactive item too.
+	it.each([
+		['menu button', SidebarMenuButton],
+		['sub-menu button', SidebarMenuSubButton],
+	])('styles a %s as active only when it is the active one', (_name, Button) => {
+		render(
+			<>
+				<Button isActive>Current</Button>
+				<Button isActive={false}>Other</Button>
+			</>,
+		);
+
+		const current = screen.getByText('Current');
+		const other = screen.getByText('Other');
+		expect(current.dataset.active).toBe('true');
+		expect(other.dataset.active).toBe('false');
+		[current, other].forEach(({ classList, className }) => {
+			expect(classList.contains('data-[active=true]:bg-sidebar-accent')).toBe(true);
+			expect(className).not.toContain('data-[active]:');
+		});
+	});
+
+	it('fills its row and shows hover and press feedback', () => {
+		render(<SidebarMenuButton>Chat</SidebarMenuButton>);
+
+		const { classList } = screen.getByRole('button', { name: 'Chat' });
+		expect([...classList]).toEqual(
+			expect.arrayContaining([
+				'flex',
+				'w-full',
+				'hover:bg-sidebar-accent',
+				'active:bg-sidebar-accent',
+			]),
+		);
+		expect(classList.contains('hover:bg-transparent')).toBe(false);
+	});
+
+	it('names the trigger for assistive technology', () => {
+		render(<Shell />);
+
+		expect(screen.getByRole('button', { name: 'Toggle Sidebar' })).toBe(
+			screen.getByTestId('trigger'),
+		);
 	});
 });
