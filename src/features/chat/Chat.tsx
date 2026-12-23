@@ -63,6 +63,7 @@ import ComposerHoldNotices, { composerHoldDescription } from './ComposerHoldNoti
 import { AssistantReasoning, ProvisionalAnswer } from './LiveAnswer';
 import MarkdownText from './markdown';
 import isQueryAhead from './messageReconcile';
+import isNewDraft from './newDraft';
 import { composerStateFor } from './promptParent';
 import promptSchema from './promptSchema';
 import showUnsavedPrompt, { isActiveConversation, noWalletAddressError } from './unsavedPrompt';
@@ -768,10 +769,7 @@ export default function Chat() {
 		// A save can finish after the send was given up on and the composer freed: what the user
 		// typed since is theirs, so it is neither cleared nor left for the old send's conversation.
 		// Only text counts: an emptied composer holds nothing of the user's to keep.
-		const hasNewDraft = () => {
-			const draft = getValues('prompt');
-			return typeof draft === 'string' && draft.trim() !== '' && draft !== data.prompt;
-		};
+		const hasNewDraft = () => isNewDraft(getValues('prompt'), data.prompt);
 
 		initiatePromptMutation.mutate(
 			{
