@@ -4,6 +4,7 @@ import { Slot } from '@radix-ui/react-slot';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { PanelLeft } from 'lucide-react';
 
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 const SIDEBAR_KEYBOARD_SHORTCUT = 'b';
@@ -126,14 +127,14 @@ const Sidebar = React.forwardRef<
 		<div
 			ref={ref}
 			className={cn(
-				'peer absolute inset-y-0 z-10 hidden h-svh w-[--sidebar-width] overflow-hidden transition-[width] duration-200 ease-in-out data-[collapsible=offcanvas]:w-0 data-[collapsible=offcanvas]:border-r-0 data-[collapsible=icon]:w-[calc(var(--sidebar-width)/2)] md:peer-[[data-variant=floating]]:left-0 md:peer-[[data-variant=floating]]:z-40 md:peer-[[data-variant=floating]]:ml-0 md:peer-[[data-variant=floating]]:rounded-r-lg md:peer-[[data-variant=floating]]:border md:peer-[[data-variant=floating]]:shadow-lg',
+				'peer absolute inset-y-0 z-10 hidden h-svh w-[--sidebar-width] flex-col overflow-hidden transition-[width] duration-200 ease-in-out data-[collapsible=offcanvas]:w-0 data-[collapsible=offcanvas]:border-r-0 data-[collapsible=icon]:w-[calc(var(--sidebar-width)/2)] md:peer-[[data-variant=floating]]:left-0 md:peer-[[data-variant=floating]]:z-40 md:peer-[[data-variant=floating]]:ml-0 md:peer-[[data-variant=floating]]:rounded-r-lg md:peer-[[data-variant=floating]]:border md:peer-[[data-variant=floating]]:shadow-lg',
 				side === 'right' && 'right-0',
 				variant === 'floating' &&
-					'absolute left-0 top-0 hidden border border-sidebar-border bg-sidebar p-4 shadow-md md:block',
+					'absolute left-0 top-0 hidden border border-sidebar-border bg-sidebar p-4 shadow-md md:flex',
 				variant === 'inset' &&
-					'absolute left-0 top-0 z-0 hidden border-r border-sidebar-border bg-sidebar md:block',
+					'absolute left-0 top-0 z-0 hidden border-r border-sidebar-border bg-sidebar md:flex',
 				collapsible === 'icon' &&
-					'absolute left-0 top-0 hidden border-r border-sidebar-border md:flex md:flex-col',
+					'absolute left-0 top-0 hidden border-r border-sidebar-border md:flex',
 				className,
 			)}
 			data-state={state}
@@ -153,21 +154,21 @@ const SidebarTrigger = React.forwardRef<
 	const { toggleSidebar } = useSidebar();
 
 	return (
-		<button
+		<Button
 			type="button"
 			ref={ref}
-			className={cn(
-				'inline-flex items-center justify-center rounded-md text-sm font-medium ring-offset-background transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50',
-				className,
-			)}
+			variant="ghost"
+			size="icon"
+			className={cn('h-7 w-7', className)}
 			onClick={event => {
 				onClick?.(event);
 				toggleSidebar();
 			}}
 			{...props}
 		>
-			<PanelLeft className="h-4 w-4" />
-		</button>
+			<PanelLeft />
+			<span className="sr-only">Toggle Sidebar</span>
+		</Button>
 	);
 });
 SidebarTrigger.displayName = 'SidebarTrigger';
@@ -214,42 +215,42 @@ SidebarInset.displayName = 'SidebarInset';
 
 const SidebarHeader = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
 	({ className, ...props }, ref) => (
-		<div ref={ref} className={cn('flex flex-col gap-2 p-4', className)} {...props} />
+		<div ref={ref} className={cn('flex flex-col gap-2 p-2', className)} {...props} />
 	),
 );
 SidebarHeader.displayName = 'SidebarHeader';
 
 const SidebarContent = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
 	({ className, ...props }, ref) => (
-		<div ref={ref} className={cn('flex-1 overflow-auto', className)} {...props} />
+		<div
+			ref={ref}
+			className={cn('flex min-h-0 flex-1 flex-col gap-2 overflow-auto', className)}
+			{...props}
+		/>
 	),
 );
 SidebarContent.displayName = 'SidebarContent';
 
 const SidebarFooter = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
 	({ className, ...props }, ref) => (
-		<div
-			ref={ref}
-			className={cn('flex flex-col gap-2 border-t border-sidebar-border p-4', className)}
-			{...props}
-		/>
+		<div ref={ref} className={cn('flex flex-col gap-2 p-2', className)} {...props} />
 	),
 );
 SidebarFooter.displayName = 'SidebarFooter';
 
 const sidebarMenuButtonVariants = cva(
-	'peer/menu-button inline-flex items-center justify-start gap-2 px-2 py-1.5 text-sm outline-none ring-offset-sidebar-border transition-[width,height,padding] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active]:bg-sidebar-accent data-[active]:font-semibold data-[active]:text-sidebar-accent-foreground data-[state=open]:hover:bg-sidebar-accent data-[state=open]:hover:text-sidebar-accent-foreground group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:p-0 [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0',
+	'peer/menu-button flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm outline-none ring-offset-sidebar-border transition-[width,height,padding] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground data-[state=open]:hover:bg-sidebar-accent data-[state=open]:hover:text-sidebar-accent-foreground group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:p-0 [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0',
 	{
 		variants: {
 			variant: {
-				default: 'hover:bg-transparent focus-visible:bg-transparent',
+				default: '',
 				outline:
 					'border border-sidebar-border bg-transparent hover:border-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:border-sidebar-ring focus-visible:ring-2 focus-visible:ring-sidebar-ring',
 			},
 			size: {
-				default: 'h-8 rounded-md px-2',
-				sm: 'h-7 rounded-md px-2 text-xs',
-				lg: 'h-12 rounded-md px-2 text-sm',
+				default: 'h-8',
+				sm: 'h-7 text-xs',
+				lg: 'h-12 text-sm',
 			},
 		},
 		defaultVariants: {
@@ -331,7 +332,7 @@ const SidebarMenuSubButton = React.forwardRef<
 			data-size={size}
 			data-active={isActive}
 			className={cn(
-				'block rounded-md px-2 py-1.5 text-sidebar-foreground/70 outline-none ring-sidebar-ring transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active]:bg-sidebar-accent data-[active]:font-medium data-[active]:text-sidebar-accent-foreground data-[size=sm]:py-1 data-[size=sm]:text-xs [&>span:last-child]:truncate',
+				'block rounded-md px-2 py-1.5 text-sidebar-foreground/70 outline-none ring-sidebar-ring transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground data-[size=sm]:py-1 data-[size=sm]:text-xs [&>span:last-child]:truncate',
 				className,
 			)}
 			{...props}
@@ -375,7 +376,7 @@ SidebarMenuBadge.displayName = 'SidebarMenuBadge';
 
 const SidebarGroup = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
 	({ className, ...props }, ref) => (
-		<div ref={ref} className={cn('overflow-hidden px-2 py-1.5', className)} {...props} />
+		<div ref={ref} className={cn('overflow-hidden p-2', className)} {...props} />
 	),
 );
 SidebarGroup.displayName = 'SidebarGroup';

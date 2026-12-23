@@ -57,6 +57,9 @@ const BreadcrumbPage = React.forwardRef<HTMLSpanElement, BreadcrumbPageProps>(
 	({ className, ...props }, ref) => (
 		<span
 			ref={ref}
+			role="link"
+			aria-disabled="true"
+			aria-current="page"
 			className={cn('inline-flex items-center gap-1.5 text-foreground', className)}
 			{...props}
 		/>

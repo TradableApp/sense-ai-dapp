@@ -11,7 +11,7 @@ describe('Toaster', () => {
 		cleanup();
 	});
 
-	it("draws a toast and its buttons in the app's colours", async () => {
+	it("hands each part of a toast the app's colour classes", async () => {
 		render(<Toaster />);
 
 		act(() => {

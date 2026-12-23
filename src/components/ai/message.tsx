@@ -70,7 +70,7 @@ export function MessageContent({ children, className, ...props }: MessageContent
 
 export function MessageAvatar({ src, name, address, className, ...props }: MessageAvatarProps) {
 	return (
-		<Avatar className={cn('size-8 ring ring-1 ring-border mt-1.5', className)} {...props}>
+		<Avatar className={cn('size-8 mt-1.5', address && 'ring-1 ring-border', className)} {...props}>
 			{/* If an address is provided, use Thirdweb's AccountAvatar (User) */}
 			{address ? (
 				<AccountProvider address="0x69F96995D115De40c33EA743A13E8A1fb55284dd" client={client}>

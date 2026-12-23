@@ -61,11 +61,7 @@ export default function NavMain({ items }: NavMainProps) {
 							{/* The trigger part of the history item does NOT grow. */}
 							<SidebarMenuItem className="!p-0 shrink-0">
 								<div className="group flex w-full items-center">
-									<SidebarMenuButton
-										asChild
-										isActive={location.pathname.startsWith(item.url)}
-										className="flex-1"
-									>
+									<SidebarMenuButton asChild isActive={location.pathname.startsWith(item.url)}>
 										<Link to={item.url}>
 											<item.icon />
 											<span>{item.title}</span>
