@@ -175,7 +175,9 @@ describe('a prompt sent from the new chat, once saved', () => {
 
 			expect(store.getState().chat.activeConversationId).toBe('9');
 			expect(composer().value).toBe('');
-			expect(screen.getByRole('button', { name: /cancel/i })).toBeTruthy();
+			// The window has just opened: the label counts down. A plain "Cancel" would also show with
+			// no window opened at all, so the count is what is asked for.
+			expect(screen.getByRole('button', { name: /^cancel in \d+s$/i })).toBeTruthy();
 		},
 	);
 
@@ -199,7 +201,9 @@ describe('a prompt sent in a conversation, once saved', () => {
 		await confirm({ ...IDS, conversationId: '5' });
 
 		expect(composer().value).toBe('');
-		expect(screen.getByRole('button', { name: /cancel/i })).toBeTruthy();
+		// The window has just opened: the label counts down. A plain "Cancel" would also show with
+		// no window opened at all, so the count is what is asked for.
+		expect(screen.getByRole('button', { name: /^cancel in \d+s$/i })).toBeTruthy();
 	});
 
 	it('leaves a draft typed since', async () => {
