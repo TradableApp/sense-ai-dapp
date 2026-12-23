@@ -406,6 +406,8 @@ describe('the live overlay in the chat', () => {
 		);
 
 		renderChat();
+		// Folded away under an answer; opened here to read the steps.
+		fireEvent.click(screen.getByRole('button', { name: 'Thinking...' }));
 
 		expect(
 			within(screen.getByTestId('live-reasoning')).getByText('Reading market context'),

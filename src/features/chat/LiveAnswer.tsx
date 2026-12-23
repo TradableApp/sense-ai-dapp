@@ -62,6 +62,7 @@ export function AssistantReasoning({ message, live, isThinking }: AssistantReaso
 		<div className="ph-no-capture ml-10">
 			<Reasoning
 				isStreaming={isThinking}
+				isAnswerShowing={!isThinking || Boolean(live?.answer)}
 				defaultOpen={false}
 				reasoningDuration={message.reasoningDuration}
 				reasoningSteps={steps}
