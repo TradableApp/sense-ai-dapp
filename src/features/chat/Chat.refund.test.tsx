@@ -5,6 +5,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { LiveReasoning } from '@/hooks/useLiveReasoning';
+import { initialLiveState, type LiveAnswerState } from '@/lib/liveReasoning/liveReducer';
 import promptPair from '@/lib/promptPair';
 import { refundOpensAt } from '@/lib/refund';
 
@@ -19,8 +21,15 @@ const chatState = vi.hoisted(() => ({
 	value: { activeConversationId: '5' as string | null, activeConversationMessages: [] as object[] },
 }));
 const refundMutate = vi.hoisted(() => vi.fn());
+const live = vi.hoisted(() => ({ views: new Map<string, unknown>() }));
 const mutation = () => ({ mutate: vi.fn(), isPending: false });
 
+vi.mock('@/hooks/useLiveReasoning', () => ({
+	default: (): LiveReasoning => ({
+		viewFor: id => (id == null ? undefined : (live.views.get(String(id)) as LiveAnswerState)),
+		hadProvisionalAnswer: () => false,
+	}),
+}));
 vi.mock('@/hooks/usePromptsSwitch', () => ({ default: () => ({ status: 'open' }) }));
 vi.mock('@/hooks/useFeeTokenCheck', () => ({
 	default: () => ({ verdict: 'ok', blocks: () => false }),
@@ -93,7 +102,7 @@ function renderChat() {
 			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
 		</MemoryRouter>
 	);
-	render(<Chat />, { wrapper });
+	return render(<Chat />, { wrapper });
 }
 
 const SENT_AT = 1_700_000_000_000;
@@ -131,6 +140,7 @@ beforeEach(() => {
 	vi.useFakeTimers();
 	vi.setSystemTime(SENT_AT);
 	show([PROMPT, PLACEHOLDER]);
+	live.views = new Map();
 });
 
 afterEach(() => {
@@ -199,6 +209,49 @@ describe('the refund of an awaited answer', () => {
 
 		expect(refundButton()).toBeNull();
 		expect(screen.queryByTestId('slow-answer-line')).toBeNull();
+	});
+});
+
+// The oracle sends the live answer only once its answer transaction is mined: the prompt is
+// answered on chain from then, and neither a cancel nor a refund can succeed.
+describe('the refund of an answer shown live and not stored yet', () => {
+	const steps = [{ title: 'Reading market context', description: 'Checked.', attempt: 1 }];
+	const answer = { text: 'Prices rose today.', answerMessageCID: 'bafy1' };
+	const showLive = (view: Partial<LiveAnswerState>) =>
+		live.views.set('42', { ...initialLiveState('42'), run: '0123456789abcdef', steps, ...view });
+
+	it.each([
+		['slow', SLOW],
+		['past the time a refund opens', OPENS_AFTER],
+	])('is not mentioned: %s', async (_, elapsed) => {
+		showLive({ answer });
+		renderChat();
+		await pass(elapsed);
+
+		expect(screen.getByTestId('live-provisional-answer')).toBeTruthy();
+		expect(screen.queryByTestId('slow-answer-line')).toBeNull();
+		expect(refundButton()).toBeNull();
+		// Nor announced: no status says anything about it.
+		expect(document.body.textContent).not.toMatch(/refund/i);
+	});
+
+	it('is no longer mentioned once the live answer arrives', async () => {
+		const { rerender } = renderChat();
+		await pass(SLOW);
+		expect(screen.getByTestId('slow-answer-line')).toBeTruthy();
+
+		showLive({ answer });
+		rerender(<Chat />);
+
+		expect(document.body.textContent).not.toMatch(/refund/i);
+	});
+
+	it('is still told of while only live steps have arrived', async () => {
+		showLive({});
+		renderChat();
+		await pass(SLOW);
+
+		expect(screen.getByTestId('slow-answer-line')).toBeTruthy();
 	});
 });
 
