@@ -4,8 +4,10 @@ import { REFUND_TIMEOUT_MS } from './constants';
 import isRefundEligible, {
 	isPastRefundWindow,
 	REFUND_UNLOCK_MARGIN_MS,
+	refundNotice,
 	refundOpensAt,
 	secondsUntilRefund,
+	SLOW_ANSWER_MS,
 } from './refund';
 
 // The contract refuses a refund while the refunding block's time is short of the prompt's time
@@ -43,6 +45,53 @@ describe('when a refund is offered', () => {
 		);
 		expect(secondsUntilRefund(sentAt, opens)).toBe(0);
 		expect(secondsUntilRefund(sentAt, opens + 60_000)).toBe(0);
+	});
+});
+
+// What the chat says under an awaited answer, and when that next changes.
+describe('refundNotice', () => {
+	const sentAt = 1_700_000_000_000;
+	const opens = refundOpensAt(sentAt);
+
+	it('says nothing until twice the usual wait, about 15 s, has passed', () => {
+		expect(SLOW_ANSWER_MS).toBe(30_000);
+		const quiet = { stage: 'none', changesAt: sentAt + 30_000 };
+		expect(refundNotice(sentAt, sentAt)).toEqual(quiet);
+		expect(refundNotice(sentAt, sentAt + 29_900)).toEqual(quiet);
+	});
+
+	it('counts whole minutes, rounded up, from then', () => {
+		// 3,630 s less 30 s is 60 minutes; it reads 59 once 59 are left.
+		expect(refundNotice(sentAt, sentAt + 30_000)).toEqual({
+			stage: 'waiting',
+			timeLeft: 'about 60 min',
+			changesAt: opens - 59 * 60_000,
+		});
+		expect(refundNotice(sentAt, opens - 59 * 60_000)).toMatchObject({ timeLeft: 'about 59 min' });
+		expect(refundNotice(sentAt, opens - 60_001)).toEqual({
+			stage: 'waiting',
+			timeLeft: 'about 2 min',
+			changesAt: opens - 60_000,
+		});
+	});
+
+	it('counts seconds in the last minute', () => {
+		expect(refundNotice(sentAt, opens - 60_000)).toEqual({
+			stage: 'waiting',
+			timeLeft: '60 s',
+			changesAt: opens - 59_000,
+		});
+		expect(refundNotice(sentAt, opens - 45_000)).toMatchObject({ timeLeft: '45 s' });
+		expect(refundNotice(sentAt, opens - 1)).toEqual({
+			stage: 'waiting',
+			timeLeft: '1 s',
+			changesAt: opens,
+		});
+	});
+
+	it('offers the refund from the moment it opens, and changes no more', () => {
+		expect(refundNotice(sentAt, opens)).toEqual({ stage: 'refundable', changesAt: null });
+		expect(refundNotice(sentAt, opens + 60_000)).toEqual({ stage: 'refundable', changesAt: null });
 	});
 });
 
