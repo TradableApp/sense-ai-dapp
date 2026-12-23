@@ -164,7 +164,7 @@ describe('the refund of an awaited answer', () => {
 		const line = screen.getByTestId('slow-answer-line');
 		expect(conversation().contains(line)).toBe(true);
 		// 3,630 s less the 30 s gone is 60 minutes.
-		expect(line.textContent).toContain('claim a refund in about 60 min.');
+		expect(line.textContent).toContain('a refund opens here in about 60 min.');
 		expect(conversation().textContent).toMatch(/Thinking\.\.\..*Taking longer than usual/);
 	});
 

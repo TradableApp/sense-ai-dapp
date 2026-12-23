@@ -94,6 +94,13 @@ function attributeOf(source: string, tag: string, marker: string, name: string):
 const disabledOf = (source: string, tag: string, marker: string): string =>
 	attributeOf(source, tag, marker, 'disabled');
 
+/** What decides whether `<tag …>` is rendered. */
+function renderConditionOf(source: string, tag: string): string {
+	const shown = new RegExp(`\\{([^{}]*)&& \\(\\s*<${tag}\\b`).exec(source);
+	if (!shown) throw new Error(`no condition before <${tag}>`);
+	return shown[1];
+}
+
 /** Whether an expression depends on the payment gate or anything it reads. */
 const isGatedByCheck = (expression: string) =>
 	/SwitchedOff|feeTokenCheck|paymentGate|promptsSwitch|oracleKey|blocks\(/i.test(expression);
@@ -343,10 +350,12 @@ describe('where the payment gate is asked', () => {
 	// Whether the notice is shown at all must not depend on the gate either.
 	it('the refund notice is shown whatever the gate says', () => {
 		const chat = code('src/features/chat/Chat.tsx');
-		const shown = /\{([^{}]*)&& \(\s*<SlowAnswerNotice\b/.exec(chat);
+		expect(chat.split('<SlowAnswerNotice').length - 1, 'places the notice is shown').toBe(1);
+		const condition = renderConditionOf(chat, 'SlowAnswerNotice');
 
-		expect(shown, 'the condition the notice is shown under').not.toBeNull();
-		expect(isGatedByCheck(shown?.[1] ?? '')).toBe(false);
+		// The awaited answer is what decides, so what was read is the condition itself.
+		expect(condition).toContain('isAiThinking');
+		expect(isGatedByCheck(condition)).toBe(false);
 	});
 
 	// A modal dialog's backdrop hides the page banner, so each dialog for a paying action
@@ -461,6 +470,41 @@ describe('how the guard reads the button that sends a refund', () => {
 	it('fails when the button cannot be found', () => {
 		expect(() => disabledOf('<Button disabled={x}>Refund</Button>', 'Button', marker)).toThrow();
 		expect(() => disabledOf(`<Link onClick={() => ${marker})} />`, 'Button', marker)).toThrow();
+	});
+});
+
+describe('how the guard reads what decides whether the refund notice is shown', () => {
+	const NOTICE = '(\n\t<SlowAnswerNotice createdAt={message.createdAt} />\n)';
+	/** The chat around it: the component reads the gate, for its composer. */
+	const inChat = (turn: string) =>
+		`function Chat() {\n\tconst off = paymentGate.blocks('prompt');\n\treturn (\n<Log>{messages.map(message => {\nif (message.isUser) {\nreturn null;\n}\nreturn (<div className="turn">${turn}</div>);\n})}</Log>);\n}`;
+	const isGated = (turn: string) =>
+		isGatedByCheck(renderConditionOf(inChat(turn), 'SlowAnswerNotice'));
+
+	it.each([
+		['plain', `{isAiThinking && !view?.answer && ${NOTICE}}`],
+		['with a nested brace', `{isAiThinking && isShown({ id: message.id }) && ${NOTICE}}`],
+		['inside another', `{isAiThinking && (<div>{message.createdAt && ${NOTICE}}</div>)}`],
+	])('passes a condition that does not ask the gate: %s', (_, turn) => {
+		expect(isGated(turn)).toBe(false);
+	});
+
+	it.each([
+		['alone', `{!arePromptsSwitchedOff && ${NOTICE}}`],
+		['before a nested brace', `{!paymentGate.blocks('prompt') && isShown({ id }) && ${NOTICE}}`],
+		['inside a nested brace', `{isShown({ off: arePromptsSwitchedOff }) && ${NOTICE}}`],
+		['in an enclosing condition', `{!arePromptsSwitchedOff && (<div>{isSlow && ${NOTICE}}</div>)}`],
+		[
+			'around a block',
+			`{!arePromptsSwitchedOff && rows.map(row => { return isSlow && ${NOTICE}; })}`,
+		],
+		['in a ternary', `{arePromptsSwitchedOff ? null : ${NOTICE}}`],
+	])('fails a condition that asks the gate: %s', (_, turn) => {
+		expect(isGated(turn)).toBe(true);
+	});
+
+	it('fails when the notice cannot be found', () => {
+		expect(() => renderConditionOf(inChat('{isSlow && <Other />}'), 'SlowAnswerNotice')).toThrow();
 	});
 });
 

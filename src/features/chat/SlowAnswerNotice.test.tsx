@@ -54,7 +54,7 @@ describe('the notice under an answer that is slow to arrive', () => {
 		pass(1);
 		// 3,630 s less the 30 s gone is 3,600 s, which is 60 minutes.
 		expect(line()?.textContent).toBe(
-			'Taking longer than usual. You can cancel, or claim a refund in about 60 min.',
+			'Taking longer than usual. Cancel is below, and a refund opens here in about 60 min.',
 		);
 		expect(button()).toBeNull();
 	});
@@ -123,6 +123,20 @@ describe('the notice under an answer that is slow to arrive', () => {
 	});
 });
 
+// While the fee token is paused it refuses a cancel and a refund, and the notice does not know:
+// it says where each is and when, never that the user can.
+describe('what the notice promises', () => {
+	it.each([
+		['waiting', SLOW],
+		['refundable', OPENS_AFTER],
+	])('is not that a cancel or a refund will succeed: %s', (_, elapsed) => {
+		renderAt(elapsed);
+
+		expect(document.body.textContent).toMatch(/refund/i);
+		expect(document.body.textContent).not.toMatch(/you can/i);
+	});
+});
+
 describe('what a screen reader is told', () => {
 	it('is told twice over the whole wait: when the line appears and when the button does', () => {
 		renderAt(0);
@@ -138,8 +152,8 @@ describe('what a screen reader is told', () => {
 		expect(status()).toBe(region);
 		expect(said).toEqual([
 			'',
-			'Taking longer than usual. You can cancel, or claim a refund about an hour after sending.',
-			'No answer after an hour. You can request a refund.',
+			'Taking longer than usual. Cancel is below, and a refund opens about an hour after sending.',
+			'No answer after an hour. A refund can be requested.',
 		]);
 	});
 
