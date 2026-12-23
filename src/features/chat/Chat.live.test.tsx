@@ -152,7 +152,6 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
-	vi.useRealTimers();
 	vi.unstubAllGlobals();
 });
 
@@ -247,20 +246,99 @@ describe('the live overlay in the chat', () => {
 		expect(provisional).toEqual(stored);
 	});
 
-	it.each([true, false])(
-		'leaves the reasoning as the user had it when the stored answer lands (open: %s)',
-		isOpen => {
-			vi.useFakeTimers();
-			live.views.set(
-				'42',
-				liveView({ answer: { text: 'Prices rose.', answerMessageCID: 'bafy1' } }),
+	describe('the reasoning around the answer', () => {
+		const isOpen = () =>
+			screen
+				.getByRole('button', { name: /^(Thinking\.\.\.|Thought for 7 seconds)$/ })
+				.getAttribute('aria-expanded') === 'true';
+		const toggle = () =>
+			fireEvent.click(
+				screen.getByRole('button', { name: /^(Thinking\.\.\.|Thought for 7 seconds)$/ }),
 			);
-			live.provisional.add('42');
+		/** The chat with a live step shown and no answer yet, and the two moments that follow. */
+		const watchLive = () => {
+			live.views.set('42', liveView());
 			const { rerender } = renderChat();
-			// Live steps open it by themselves.
-			if (!isOpen) fireEvent.click(screen.getByRole('button', { name: 'Thinking...' }));
+			return {
+				showProvisional: () => {
+					live.provisional.add('42');
+					live.views = new Map([
+						['42', liveView({ answer: { text: 'Prices rose.', answerMessageCID: 'bafy1' } })],
+					]);
+					act(() => rerender(<Chat />));
+				},
+				landStored: () => {
+					live.views = new Map();
+					chatState.value = {
+						activeConversationId: '5',
+						activeConversationMessages: [
+							PROMPT,
+							{
+								...PLACEHOLDER,
+								content: 'Prices rose.',
+								reasoning: [{ title: 'Reading market context', description: 'Checked sentiment.' }],
+								reasoningDuration: 7,
+							},
+						],
+					};
+					act(() => rerender(<Chat />));
+				},
+			};
+		};
 
-			live.views = new Map();
+		it('opens with the first live step and closes when the provisional answer appears', () => {
+			const { showProvisional, landStored } = watchLive();
+			expect(isOpen()).toBe(true);
+
+			showProvisional();
+			expect(isOpen()).toBe(false);
+
+			landStored();
+			expect(isOpen()).toBe(false);
+		});
+
+		it('closes when the stored answer lands with no provisional one shown', () => {
+			const { landStored } = watchLive();
+
+			landStored();
+
+			expect(isOpen()).toBe(false);
+		});
+
+		it('stays closed once the user closed it', () => {
+			const { showProvisional, landStored } = watchLive();
+			toggle();
+			expect(isOpen()).toBe(false);
+
+			showProvisional();
+			expect(isOpen()).toBe(false);
+			landStored();
+			expect(isOpen()).toBe(false);
+		});
+
+		it('stays open once the user opened it again before the answer', () => {
+			const { showProvisional, landStored } = watchLive();
+			toggle();
+			toggle();
+
+			showProvisional();
+			expect(isOpen()).toBe(true);
+			landStored();
+			expect(isOpen()).toBe(true);
+		});
+
+		it('stays open when the user opened it beside the provisional answer and the stored one lands', () => {
+			const { showProvisional, landStored } = watchLive();
+			showProvisional();
+			toggle();
+			expect(isOpen()).toBe(true);
+
+			landStored();
+
+			expect(isOpen()).toBe(true);
+		});
+
+		it('is closed for an answer that was never watched live', () => {
 			chatState.value = {
 				activeConversationId: '5',
 				activeConversationMessages: [
@@ -273,13 +351,12 @@ describe('the live overlay in the chat', () => {
 					},
 				],
 			};
-			act(() => rerender(<Chat />));
-			act(() => vi.advanceTimersByTime(10_000));
 
-			const trigger = screen.getByRole('button', { name: 'Thought for 7 seconds' });
-			expect(trigger.getAttribute('aria-expanded')).toBe(String(isOpen));
-		},
-	);
+			renderChat();
+
+			expect(isOpen()).toBe(false);
+		});
+	});
 
 	it('types a stored answer that had no provisional one, as before', () => {
 		const { rerender } = renderChat();
