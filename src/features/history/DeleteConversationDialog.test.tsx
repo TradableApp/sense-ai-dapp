@@ -44,6 +44,18 @@ afterEach(cleanup);
 const switchedOff = DISAGREEING_STATES.filter(verdict => blocksAction(verdict, 'metadata'));
 
 describe('DeleteConversationDialog', () => {
+	it('says a delete hides the conversation and what stays where', () => {
+		checkReturns('ok');
+		renderDialog();
+
+		const text = (screen.getByRole('alertdialog').textContent ?? '').replace(/\s+/g, ' ');
+		expect(text).not.toMatch(/permanently/i);
+		expect(text).toMatch(/hides this conversation in SenseAI on all your devices/i);
+		expect(text).toMatch(/public storage network and the blockchain/i);
+		expect(text).toMatch(/only your wallet's key can read them/i);
+		expect(text).toMatch(/fee is not refunded/i);
+	});
+
 	it('deletes when deletes are allowed, with no banner', () => {
 		checkReturns('ok');
 		const { onConfirm } = renderDialog();
