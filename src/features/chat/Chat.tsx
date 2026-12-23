@@ -46,7 +46,6 @@ import {
 	getMessagesForConversation,
 	regenerateAssistantResponse,
 } from '@/lib/dataService';
-import { secondsUntilRefund } from '@/lib/refund';
 import { TransactionNotConfirmedError } from '@/lib/unconfirmedTransaction';
 import {
 	type ActiveMessage,
@@ -65,6 +64,7 @@ import MarkdownText from './markdown';
 import isQueryAhead from './messageReconcile';
 import { composerStateFor } from './promptParent';
 import promptSchema from './promptSchema';
+import SlowAnswerNotice from './SlowAnswerNotice';
 import showUnsavedPrompt, { isActiveConversation, noWalletAddressError } from './unsavedPrompt';
 import useAnswerRatings from './useAnswerRatings';
 import useHeldBranchRefresh from './useHeldBranchRefresh';
@@ -142,7 +142,6 @@ export default function Chat() {
 	// Wall clock the cancel affordance is computed against; ticked while the window is closed.
 	const [cancelClock, setCancelClock] = useState(() => Date.now());
 	const cancelAffordance = cancelWindow(cancelDeadline, cancelClock);
-	const [refundSecondsLeft, setRefundSecondsLeft] = useState<number | null>(null);
 
 	const {
 		register,
@@ -683,21 +682,6 @@ export default function Chat() {
 		setCancelDeadline(confirmedAt + CANCELLATION_TIMEOUT_MS);
 	};
 
-	// Refund eligibility countdown
-	const submittedAt = lastMessage?.createdAt ?? null;
-	useEffect(() => {
-		if (!isAiThinking || submittedAt === null) {
-			setRefundSecondsLeft(null);
-			return undefined;
-		}
-		const tick = () => {
-			setRefundSecondsLeft(secondsUntilRefund(submittedAt, Date.now()));
-		};
-		tick();
-		const id = setInterval(tick, 1000);
-		return () => clearInterval(id);
-	}, [isAiThinking, submittedAt]);
-
 	const handleCancelPrompt = () => {
 		if (!sessionKey || !ownerAddress || !activeConversationId || !lastMessage?.id) return;
 
@@ -970,6 +954,20 @@ export default function Chat() {
 									className="space-y-3"
 								>
 									<AssistantReasoning message={message} live={liveView} isThinking={isThinking} />
+									{/* With no plan there is no composer, and so no cancel for it to name. */}
+									{isAiThinking &&
+										hasActivePlan &&
+										message === lastMessage &&
+										message.createdAt && (
+											<SlowAnswerNotice
+												createdAt={message.createdAt}
+												onRefund={() =>
+													message.id &&
+													processRefundMutation.mutate({ answerMessageId: message.id })
+												}
+												isRefundPending={processRefundMutation.isPending}
+											/>
+										)}
 									{isThinking && liveView?.answer && (
 										<ProvisionalAnswer text={liveView.answer.text} />
 									)}
@@ -1080,32 +1078,6 @@ export default function Chat() {
 							unsavedSendReason={unsavedSend.composerHoldReason}
 							isHistoryRefreshFailing={isHistoryRefreshFailing}
 						/>
-						{isAiThinking && refundSecondsLeft !== null && (
-							<div className="flex items-center justify-end px-3 py-1.5 text-xs text-muted-foreground">
-								{refundSecondsLeft > 0 ? (
-									<span>
-										Refund eligible in {Math.floor(refundSecondsLeft / 60)}m{' '}
-										{refundSecondsLeft % 60}s
-									</span>
-								) : (
-									<Button
-										type="button"
-										variant="outline"
-										size="sm"
-										onClick={() =>
-											lastMessage?.id &&
-											processRefundMutation.mutate({ answerMessageId: lastMessage.id })
-										}
-										disabled={processRefundMutation.isPending}
-									>
-										{processRefundMutation.isPending && (
-											<Loader2 className="size-3 animate-spin mr-1" />
-										)}
-										Request refund
-									</Button>
-								)}
-							</div>
-						)}
 						<PromptInputToolbar>
 							<PromptInputButton disabled>
 								<MicIcon size={16} />

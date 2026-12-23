@@ -70,15 +70,10 @@ function openingTagAt(text: string, start: number): string {
 }
 
 /**
- * The `disabled` expression of the `<tag …>` element whose own opening tag holds `marker`
+ * The `name={…}` expression of the `<tag …>` element whose own opening tag holds `marker`
  * (the handler that sends). Only that tag is read, so no other element's attribute can
- * stand in for it. Throws when the element or its `disabled` cannot be found.
+ * stand in for it. Throws when the element or the attribute cannot be found.
  */
-function disabledOf(source: string, tag: string, marker: string): string {
-	return attributeOf(source, tag, marker, 'disabled');
-}
-
-/** The same for any `{…}` attribute, `name`. */
 function attributeOf(source: string, tag: string, marker: string, name: string): string {
 	const at = source.indexOf(marker);
 	if (at === -1) throw new Error(`${marker} not found`);
@@ -94,6 +89,10 @@ function attributeOf(source: string, tag: string, marker: string, name: string):
 	if (close === -1) throw new Error(`the ${name} of <${tag}> never closes`);
 	return opening.slice(open + 1, close).trim();
 }
+
+/** The `disabled` expression of the element that sends: see `attributeOf`. */
+const disabledOf = (source: string, tag: string, marker: string): string =>
+	attributeOf(source, tag, marker, 'disabled');
 
 /** Whether an expression depends on the payment gate or anything it reads. */
 const isGatedByCheck = (expression: string) =>
