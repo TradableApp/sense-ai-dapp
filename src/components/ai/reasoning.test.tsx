@@ -351,4 +351,20 @@ describe('Reasoning opening and closing by itself', () => {
 
 		expect(fadesOut()).toBe(true);
 	});
+
+	it.each([1, 2])('is still automatic after %s clicks made before there was a step', clicks => {
+		const awaiting = (shown: typeof steps) => (
+			<Reasoning isStreaming reasoningSteps={shown}>
+				<ReasoningTrigger />
+			</Reasoning>
+		);
+		const { rerender } = render(awaiting([]));
+		for (let i = 0; i < clicks; i += 1) fireEvent.click(trigger());
+		expect(trigger().getAttribute('aria-expanded')).toBe('false');
+
+		rerender(awaiting(steps));
+		expect(trigger().getAttribute('aria-expanded')).toBe('true');
+		rerender(view(true));
+		expect(screen.queryByTestId('reasoning-step')).toBeNull();
+	});
 });

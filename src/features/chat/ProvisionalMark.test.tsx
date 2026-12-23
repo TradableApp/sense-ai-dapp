@@ -133,4 +133,32 @@ describe('the mark on a provisional answer', () => {
 		expect(mark().textContent).toBe('');
 		expect(answer.innerHTML).not.toMatch(/amber|dashed|uppercase|destructive/);
 	});
+
+	it.each([
+		['a right press', { button: 2 }],
+		['a control press, which opens the menu on a Mac', { button: 0, ctrlKey: true }],
+	])('still closes on Escape after %s, which no click follows', (_name, init) => {
+		act(() => mark().focus());
+		settle();
+		fireEvent.pointerDown(mark(), { pointerType: 'mouse', ...init });
+		fireEvent.pointerUp(mark(), { pointerType: 'mouse', ...init });
+		fireEvent.pointerMove(mark(), { pointerType: 'mouse' });
+		settle();
+		expect(explanation()).not.toBeNull();
+
+		fireEvent.keyDown(document, { key: 'Escape' });
+		settle();
+
+		expect(explanation()).toBeNull();
+	});
+
+	it('closes with no motion under reduced motion, though a tooltip animates its closing', () => {
+		tap(mark());
+		const { classList } = explanation()?.closest('[data-side]') as Element;
+
+		expect(classList.contains('motion-reduce:animate-none')).toBe(true);
+		// As specific as the shared closing animation, which the class above alone does not beat.
+		expect(classList.contains('data-[state=closed]:animate-out')).toBe(true);
+		expect(classList.contains('motion-reduce:data-[state=closed]:animate-none')).toBe(true);
+	});
 });
