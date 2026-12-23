@@ -192,6 +192,67 @@ describe('the live overlay in the chat', () => {
 		expect(screen.queryByRole('button', { name: /Try again/ })).toBeNull();
 	});
 
+	// The e2e page object reads "an answer is awaited" as either of the two being shown.
+	it('shows either "Thinking..." or the provisional answer, never both or neither, until the stored one', () => {
+		const shown = () => ({
+			thinking: screen.queryByText('Thinking...') !== null,
+			provisional: screen.queryByTestId('live-provisional-answer') !== null,
+		});
+		const { rerender } = renderChat();
+		const redraw = (view?: LiveAnswerState) => {
+			live.views = view ? new Map([['42', view]]) : new Map();
+			act(() => rerender(<Chat />));
+			return shown();
+		};
+		const answered = (text: string) => liveView({ answer: { text, answerMessageCID: 'bafy1' } });
+
+		expect(shown()).toEqual({ thinking: true, provisional: false });
+		expect(redraw(liveView())).toEqual({ thinking: true, provisional: false });
+		expect(redraw(answered('Prices rose.'))).toEqual({ thinking: false, provisional: true });
+		expect(redraw(answered(''))).toEqual({ thinking: false, provisional: true });
+		// The live view can be cleared with the answer still awaited (an abandoned run).
+		expect(redraw()).toEqual({ thinking: true, provisional: false });
+
+		redraw(answered('Prices rose.'));
+		chatState.value = {
+			activeConversationId: '5',
+			activeConversationMessages: [PROMPT, { ...PLACEHOLDER, content: 'Prices rose.' }],
+		};
+		expect(redraw()).toEqual({ thinking: false, provisional: false });
+		expect(document.querySelector('[data-answer-state="stored"]')).not.toBeNull();
+	});
+
+	it('draws a prompt with the latest of its answers, and the earlier one stays selectable', () => {
+		const answer = (id: string, content: string, createdAt: number) => ({
+			...PLACEHOLDER,
+			id,
+			content,
+			createdAt,
+		});
+		// The prompt is last, so it is the active message; the later answer is listed first, so only
+		// `createdAt` says which is the latest.
+		chatState.value = {
+			activeConversationId: '5',
+			activeConversationMessages: [
+				answer('43', 'The regenerated answer.', 2_000),
+				answer('42', 'The first answer.', 1_000),
+				PROMPT,
+			],
+		};
+
+		renderChat();
+
+		expect(screen.getByText('The regenerated answer.')).toBeTruthy();
+		expect(screen.queryByText('The first answer.')).toBeNull();
+		expect(screen.getByText('2 / 2')).toBeTruthy();
+
+		fireEvent.click(screen.getByRole('button', { name: 'Previous version' }));
+
+		expect(screen.getByText('The first answer.')).toBeTruthy();
+		expect(screen.queryByText('The regenerated answer.')).toBeNull();
+		expect(screen.getByText('1 / 2')).toBeTruthy();
+	});
+
 	it('does not type the stored answer again when it lands after the provisional one', () => {
 		live.views.set('42', liveView({ answer: { text: 'Prices rose.', answerMessageCID: 'bafy1' } }));
 		live.provisional.add('42');

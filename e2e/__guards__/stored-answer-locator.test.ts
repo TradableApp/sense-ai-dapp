@@ -87,4 +87,13 @@ describe('answer bubbles are located as stored answers only', () => {
 			'Use ChatPage.assistantMessages / latestAiMessage (STORED_ANSWER), never a raw .is-assistant locator',
 		).toEqual([`${path.basename(E2E_DIR)}/${DEFINITION}:${definitionLine}`]);
 	});
+
+	// "Thinking..." goes as soon as the provisional answer shows, while the stored answer is still
+	// awaited; an indicator read from the text alone would end every wait built on it early.
+	it('the awaiting indicator covers the provisional answer as well as the "Thinking..." text', () => {
+		const source = readFileSync(path.join(E2E_DIR, DEFINITION), 'utf8').replace(/\s+/g, '');
+		expect(source).toContain(
+			"getthinkingIndicator(){returnthis.page.getByText(/thinking/i).or(this.page.getByTestId('live-provisional-answer')).first();}",
+		);
+	});
 });
