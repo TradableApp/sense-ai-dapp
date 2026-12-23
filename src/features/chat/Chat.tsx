@@ -954,9 +954,11 @@ export default function Chat() {
 									className="space-y-3"
 								>
 									<AssistantReasoning message={message} live={liveView} isThinking={isThinking} />
-									{/* With no plan there is no composer, and so no cancel for it to name. */}
+									{/* With no plan there is no composer, and so no cancel for it to name. A live
+									    answer is sent only once it is mined: too late to cancel or refund. */}
 									{isAiThinking &&
 										hasActivePlan &&
+										!liveView?.answer &&
 										message === lastMessage &&
 										message.createdAt && (
 											<SlowAnswerNotice
