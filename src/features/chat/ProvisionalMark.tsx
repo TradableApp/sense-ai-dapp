@@ -44,8 +44,9 @@ export default function ProvisionalMark() {
 				<Tooltip open={isOpen} onOpenChange={handleOpenChange} delayDuration={100}>
 					<TooltipTrigger
 						asChild
-						onPointerDown={() => {
-							isPressedRef.current = true;
+						onPointerDown={event => {
+							// Only a press that a click follows: any other opens the browser's own menu.
+							isPressedRef.current = event.button === 0 && !event.ctrlKey;
 						}}
 						onPointerLeave={endPress}
 						onPointerCancel={endPress}
@@ -69,7 +70,7 @@ export default function ProvisionalMark() {
 						side="bottom"
 						align="start"
 						collisionPadding={8}
-						className="w-64 max-w-[calc(100vw-1rem)] space-y-1 text-xs motion-reduce:animate-none"
+						className="w-64 max-w-[calc(100vw-1rem)] space-y-1 text-xs motion-reduce:animate-none motion-reduce:data-[state=closed]:animate-none"
 						onPointerDownOutside={event => {
 							// A press on the mark itself is not a press elsewhere.
 							if (markRef.current?.contains(event.target as Node)) event.preventDefault();

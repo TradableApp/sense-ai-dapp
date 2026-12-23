@@ -64,7 +64,8 @@ export function AssistantReasoning({ message, live, isThinking }: AssistantReaso
 				isStreaming={isThinking}
 				isAnswerShowing={!isThinking || Boolean(live?.answer)}
 				defaultOpen={false}
-				reasoningDuration={message.reasoningDuration}
+				// The answer frame carries the duration the record stores.
+				reasoningDuration={shown ? shown.answer?.reasoningDuration : message.reasoningDuration}
 				reasoningSteps={steps}
 			>
 				<ReasoningTrigger hidden={!hasReasoning} />
@@ -83,22 +84,6 @@ export function AssistantReasoning({ message, live, isThinking }: AssistantReaso
 					Retrying. The steps shown may be replaced.
 				</p>
 			)}
-		</div>
-	);
-}
-
-/**
- * A prompt sent from another device is known here only from the sync, with no answer
- * placeholder: its live steps and provisional answer are shown after it, and nothing at all
- * when nothing live has arrived.
- */
-export function LiveAnswerTurn({ live }: { live: LiveAnswerState | undefined }) {
-	if (!live || (live.steps.length === 0 && !live.answer)) return null;
-	const placeholder: ActiveMessage = { id: live.answerMessageId, role: 'assistant', content: null };
-	return (
-		<div className="space-y-3">
-			<AssistantReasoning message={placeholder} live={live} isThinking />
-			{live.answer && <ProvisionalAnswer text={live.answer.text} />}
 		</div>
 	);
 }

@@ -36,6 +36,7 @@ interface SourceItem {
 
 interface ReasoningContextValue {
 	isStreaming: boolean;
+	isAnswerShowing: boolean;
 	isOpen: boolean;
 	/** True until the user opens or closes it. */
 	isAutomatic: boolean;
@@ -46,9 +47,12 @@ interface ReasoningContextValue {
 
 interface ReasoningProps {
 	className?: string;
-	/** True while the stored answer has no content: steps are typed out and it says "Thinking...". */
+	/** True while the stored answer has no content: steps are typed out as they arrive. */
 	isStreaming?: boolean;
-	/** True once answer text shows under it, provisional or stored: it then folds away by itself. */
+	/**
+	 * True once answer text shows under it, provisional or stored: it then folds away by itself,
+	 * and its trigger reads as it will over the stored answer, so nothing changes when that lands.
+	 */
 	isAnswerShowing?: boolean;
 	open?: boolean;
 	defaultOpen?: boolean;
@@ -122,17 +126,37 @@ export const Reasoning = memo(
 		// first shows the answer, and never while the answer is being read.
 		const hasSteps = (reasoningSteps?.length ?? 0) > 0;
 		const isOpen = chosenOpen ?? (isStreaming && hasSteps && !isAnswerShowing);
+		// Before the first step there is nothing to open or close, so a click then chooses nothing.
+		const handleOpenChange = (next: boolean) => {
+			if (hasSteps) setIsOpen(next);
+		};
 
 		const contextValue = useMemo(
-			() => ({ isStreaming, isOpen, isAutomatic, setIsOpen, reasoningDuration, reasoningSteps }),
-			[isStreaming, isOpen, isAutomatic, setIsOpen, reasoningDuration, reasoningSteps],
+			() => ({
+				isStreaming,
+				isAnswerShowing,
+				isOpen,
+				isAutomatic,
+				setIsOpen,
+				reasoningDuration,
+				reasoningSteps,
+			}),
+			[
+				isStreaming,
+				isAnswerShowing,
+				isOpen,
+				isAutomatic,
+				setIsOpen,
+				reasoningDuration,
+				reasoningSteps,
+			],
 		);
 
 		return (
 			<ReasoningContext.Provider value={contextValue}>
 				<Collapsible
 					className={cn('ph-no-capture not-prose', className ?? '')}
-					onOpenChange={setIsOpen}
+					onOpenChange={handleOpenChange}
 					open={isOpen}
 					{...props}
 				>
@@ -144,7 +168,9 @@ export const Reasoning = memo(
 );
 
 export const ReasoningTrigger = memo(({ className, hidden, ...props }: ReasoningTriggerProps) => {
-	const { isStreaming, isOpen, reasoningDuration, reasoningSteps } = useReasoning();
+	const { isStreaming, isAnswerShowing, isOpen, reasoningDuration, reasoningSteps } =
+		useReasoning();
+	const isThinking = isStreaming && !isAnswerShowing;
 	return (
 		<CollapsibleTrigger
 			className={cn(
@@ -154,11 +180,11 @@ export const ReasoningTrigger = memo(({ className, hidden, ...props }: Reasoning
 			)}
 			{...props}
 		>
-			{(isStreaming || (reasoningDuration ?? 0) > 0 || (reasoningSteps?.length ?? 0) > 0) && (
+			{(isThinking || (reasoningDuration ?? 0) > 0 || (reasoningSteps?.length ?? 0) > 0) && (
 				<BrainIcon className="size-4" />
 			)}
 
-			{isStreaming ? (
+			{isThinking ? (
 				<p>Thinking...</p>
 			) : (reasoningDuration ?? 0) > 0 ? (
 				<p>Thought for {reasoningDuration} seconds</p>
