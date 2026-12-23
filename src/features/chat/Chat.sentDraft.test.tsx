@@ -96,11 +96,12 @@ const savedPair = (conversationId: string, parentId: string | null) => ({
 	finalAiMessage: { id: '12', role: 'assistant', content: null, conversationId, parentId: '11' },
 });
 
-const WHITE_SPACE = [
+const SHAPES: [shape: string, text: string][] = [
+	['no white space around it', PROMPT],
 	['a space at its end', `${PROMPT} `],
 	['a new line at its end', `${PROMPT}\n`],
 	['a new line at its start', `\n${PROMPT}`],
-] as const;
+];
 
 function renderChat() {
 	const store = configureStore({ reducer: { chat: chatReducer, ui: uiReducer } });
@@ -164,7 +165,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('a prompt sent from the new chat, once saved', () => {
-	it.each([['no white space around it', PROMPT], ...WHITE_SPACE])(
+	it.each(SHAPES)(
 		'with %s opens its conversation, clears the composer and can be cancelled',
 		async (_shape, text) => {
 			const store = openNewChat();
@@ -191,18 +192,15 @@ describe('a prompt sent from the new chat, once saved', () => {
 });
 
 describe('a prompt sent in a conversation, once saved', () => {
-	it.each([['no white space around it', PROMPT], ...WHITE_SPACE])(
-		'with %s clears the composer and can be cancelled',
-		async (_shape, text) => {
-			openConversation();
-			const confirm = await send(text);
+	it.each(SHAPES)('with %s clears the composer and can be cancelled', async (_shape, text) => {
+		openConversation();
+		const confirm = await send(text);
 
-			await confirm({ ...IDS, conversationId: '5' });
+		await confirm({ ...IDS, conversationId: '5' });
 
-			expect(composer().value).toBe('');
-			expect(screen.getByRole('button', { name: /cancel/i })).toBeTruthy();
-		},
-	);
+		expect(composer().value).toBe('');
+		expect(screen.getByRole('button', { name: /cancel/i })).toBeTruthy();
+	});
 
 	it('leaves a draft typed since', async () => {
 		openConversation();
