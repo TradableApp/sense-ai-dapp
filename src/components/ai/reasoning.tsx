@@ -55,6 +55,10 @@ interface ReasoningProps {
 	 */
 	isAnswerShowing?: boolean;
 	open?: boolean;
+	/**
+	 * True starts it open as if the user had opened it: it then neither opens nor folds away by
+	 * itself. False (the default) leaves it automatic until the user touches it.
+	 */
 	defaultOpen?: boolean;
 	onOpenChange?: (_open: boolean) => void;
 	reasoningDuration?: number;

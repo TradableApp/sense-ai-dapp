@@ -260,8 +260,11 @@ export default function Chat() {
 		// A prompt whose answer has landed is drawn with it at once. The effect that moves the active
 		// message on runs a render later, and in between the answer would be gone from the page.
 		if (currentId && messageMap.get(currentId)?.role === 'user') {
-			const answers = parentToChildrenMap[currentId]?.filter(m => m.role === 'assistant');
-			currentId = String(answers?.at(-1)?.id ?? currentId);
+			// Sorted here, on a copy: the latest answer is the one wanted whatever order the map holds.
+			const answers = (parentToChildrenMap[currentId] ?? [])
+				.filter(m => m.role === 'assistant')
+				.sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
+			currentId = String(answers.at(-1)?.id ?? currentId);
 		}
 
 		// Trace path backwards
