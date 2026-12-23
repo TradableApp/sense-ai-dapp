@@ -11,10 +11,10 @@
  * per-user change signal that is cheaper and allowed everywhere: `pendingEscrowCount(user)`
  * moves on every paid action (up) and every fulfilment, cancel or refund (down), and the
  * `spendingLimits(user)` tuple moves on limit set/cancel and on fees. One batched read of
- * both per block replaces all the log queries; a change maps onto the same react-query
+ * both every `LIVE_POLL_INTERVAL_MS` replaces all the log queries; a change maps onto the same react-query
  * invalidations the events used to drive (`deriveInvalidations`).
  *
- * Industry pattern (viem `watchContractEvent` / wagmi): poll on the block cadence, retry
+ * Industry pattern (viem `watchContractEvent` / wagmi): poll on a fixed interval, retry
  * with exponential backoff and jitter, surface transport failures as telemetry rather than
  * exceptions, and stop polling while the tab is hidden. This module is the pure core;
  * `useLiveResponse` wires it to thirdweb and TanStack Query.
@@ -22,7 +22,11 @@
 
 import { BACKOFF_JITTER_RATIO, backoffDelayMs, MAX_BACKOFF_MS } from '@/lib/backoff';
 
-/** Base block time on mainnet and Sepolia. One probe per block is "within one block". */
+/**
+ * How often an open, visible tab probes. Base's blocks were measured at 200 ms on mainnet and
+ * Sepolia, so this is about every tenth block, on purpose: a probe per block would be ten times
+ * the requests of every open tab for a change nobody could see sooner.
+ */
 export const LIVE_POLL_INTERVAL_MS = 2_000;
 /** Upper bound for the failure backoff (shared with the payload resolver, see lib/backoff). */
 export const LIVE_POLL_MAX_BACKOFF_MS = MAX_BACKOFF_MS;

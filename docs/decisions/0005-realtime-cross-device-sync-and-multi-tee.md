@@ -1,6 +1,6 @@
 # 5. Real-time cross-device sync + multi-TEE scaling (durable + live planes)
 
-**Status:** Accepted. Built: Phase 1 (two escrow reads per block, no log watching) and the live
+**Status:** Accepted. Built: Phase 1 (two escrow reads every 2 s, no log watching) and the live
 plane as agreed below (the oracle's frames, its stream server in the TEE and the dApp's overlay,
 run end to end by the e2e suite on localnet); the live plane's testnet run is still to come. Not
 built: the Phase 2 push relay. Backlog epic [CU-86d3cjj8n](https://app.clickup.com/t/86d3cjj8n).
@@ -53,12 +53,15 @@ Model freshness as **two planes**, and keep the TEE coupled to the **prompt**, n
 | Lifetime               | permanent, cross-device                     | ephemeral, in-flight prompt only                  |
 | TEE ↔ device knowledge | none                                        | none — keyed by `answerMessageId`, not the device |
 
-**Phase 1 — dApp freshness, as built: two reads per block, no log watching.** The first sketch
+**Phase 1 — dApp freshness, as built: two reads every 2 s, no log watching.** The interval
+is `LIVE_POLL_INTERVAL_MS`. It was chosen as one block when Base was taken to have 2 s blocks;
+Base's blocks were since measured at 200 ms on mainnet and Sepolia, so it is about every tenth
+block, and it stays 2 s: a probe per block would be ten times the requests of every open tab. The first sketch
 here made a contract log watch (`watchContractEvent` on the agent and the escrow) the primary
 trigger. That is not what the dApp does. Watching logs on Base's public endpoint costs one
 `eth_getLogs` per event per block, which tripped its rate limit, and mainnet.base.org refuses
-`eth_getLogs` outright. Instead `useLiveResponse` polls two `eth_call`s on the escrow once per
-block, batched into one request (`src/hooks/liveStateProbe.ts`): `pendingEscrowCount(user)`,
+`eth_getLogs` outright. Instead `useLiveResponse` polls two `eth_call`s on the escrow every
+`LIVE_POLL_INTERVAL_MS` (2 s), batched into one request (`src/hooks/liveStateProbe.ts`): `pendingEscrowCount(user)`,
 which moves when a prompt or regeneration is paid into the escrow and when it is answered,
 cancelled or refunded, and `spendingLimits(user)`, which moves when a limit is set or cancelled
 and whenever a fee is taken from it. A branch, rename or delete is paid straight to the treasury
@@ -110,8 +113,8 @@ the TEE. Metadata only — never plaintext.
   device registry and no per-user→TEE routing; existing `isJobFinalized` guard already provides
   duplicate-answer safety.
 - **Negative / cost:** a broker + attestation/authz layer for live streaming; a Postgres job-claim
-  table replacing the single-instance `p-queue`/`failed-jobs.json`; the dApp polls the escrow once
-  per block while a page is open and visible (Phase 1 as built), in place of holding a WSS.
+  table replacing the single-instance `p-queue`/`failed-jobs.json`; the dApp polls the escrow every
+  2 s while a page is open and visible (Phase 1 as built), in place of holding a WSS.
 - **HIGH-risk spikes (gate Phase 3):** (1) **ROFL shared-app-key derivation across replicas** — verify
   `rofl-appd` sealing semantics; without it, threshold/MPC decryption or client-side TEE selection is
   required (much harder). (2) **Live↔durable reasoning consistency** — the streamed reasoning must
