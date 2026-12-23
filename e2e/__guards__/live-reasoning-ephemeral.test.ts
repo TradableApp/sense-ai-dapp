@@ -111,6 +111,7 @@ describe('live reasoning is an overlay in memory only', () => {
 	it('renders nothing live as raw HTML', () => {
 		const files = [
 			'src/features/chat/LiveAnswer.tsx',
+			'src/features/chat/ProvisionalMark.tsx',
 			'src/components/ai/earlier-attempt.tsx',
 			'src/components/ai/reasoning.tsx',
 		];

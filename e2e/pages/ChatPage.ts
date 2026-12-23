@@ -131,14 +131,14 @@ export class ChatPage {
 
 	/**
 	 * Opens the stored answer's reasoning block. With the live stream on, the block opens by itself
-	 * while steps arrive and closes a second after the stored answer lands; a click inside that
-	 * second would close it. So this waits for it to be closed, opens it, and checks it is open.
+	 * while steps arrive and stays as it was when the stored answer lands, so it can be open
+	 * already; a click would then close it.
 	 */
 	async expandReasoning() {
-		await expect(this.reasoningTrigger).toHaveAttribute('aria-expanded', 'false', {
-			timeout: 15_000,
-		});
-		await this.reasoningTrigger.click();
+		await expect(this.reasoningTrigger).toBeVisible({ timeout: 15_000 });
+		if ((await this.reasoningTrigger.getAttribute('aria-expanded')) !== 'true') {
+			await this.reasoningTrigger.click();
+		}
 		await expect(this.reasoningTrigger).toHaveAttribute('aria-expanded', 'true');
 	}
 

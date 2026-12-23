@@ -90,7 +90,6 @@ interface TypedText {
 	text: string;
 }
 
-const AUTO_CLOSE_DELAY = 1000;
 const TYPING_INTERVAL = 30;
 
 export const Reasoning = memo(
@@ -111,36 +110,16 @@ export const Reasoning = memo(
 			onChange: onOpenChange,
 		});
 
-		const [hasAutoClosed, setHasAutoClosed] = useState(false);
+		// Opened once, when the first live step arrives. It is never closed for the user: closing
+		// it when the stored answer lands would move the text being read.
 		const hasAutoOpenedRef = useRef(false);
+		const hasSteps = (reasoningSteps?.length ?? 0) > 0;
 
 		useEffect(() => {
-			// Only auto-open if streaming AND there are thoughts to display
-			if (
-				isStreaming &&
-				(reasoningSteps?.length ?? 0) > 0 &&
-				!isOpen &&
-				!hasAutoOpenedRef.current
-			) {
-				setIsOpen(true);
-				hasAutoOpenedRef.current = true;
-			} else if (!isStreaming && isOpen && !defaultOpen && !hasAutoClosed) {
-				const timer = setTimeout(() => {
-					setIsOpen(false);
-					setHasAutoClosed(true);
-				}, AUTO_CLOSE_DELAY);
-				return () => clearTimeout(timer);
-			}
-			if (!isStreaming) {
-				hasAutoOpenedRef.current = false;
-			}
-			return undefined;
-		}, [isStreaming, isOpen, defaultOpen, setIsOpen, hasAutoClosed, reasoningSteps]);
-
-		const handleOpenChange = (newOpen: boolean) => {
-			setIsOpen(newOpen);
-			setHasAutoClosed(true);
-		};
+			if (!isStreaming || !hasSteps || hasAutoOpenedRef.current) return;
+			hasAutoOpenedRef.current = true;
+			setIsOpen(true);
+		}, [isStreaming, hasSteps, setIsOpen]);
 
 		const contextValue = useMemo(
 			() => ({ isStreaming, isOpen, setIsOpen, reasoningDuration, reasoningSteps }),
@@ -151,7 +130,7 @@ export const Reasoning = memo(
 			<ReasoningContext.Provider value={contextValue}>
 				<Collapsible
 					className={cn('ph-no-capture not-prose', className ?? '')}
-					onOpenChange={handleOpenChange}
+					onOpenChange={setIsOpen}
 					open={isOpen}
 					{...props}
 				>
