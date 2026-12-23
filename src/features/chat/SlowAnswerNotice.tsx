@@ -15,8 +15,8 @@ const LONGEST_WAIT_MS = 60_000;
 const ANNOUNCEMENTS: Record<RefundNotice['stage'], string> = {
 	none: '',
 	waiting:
-		'Taking longer than usual. You can cancel, or claim a refund about an hour after sending.',
-	refundable: 'No answer after an hour. You can request a refund.',
+		'Taking longer than usual. Cancel is below, and a refund opens about an hour after sending.',
+	refundable: 'No answer after an hour. A refund can be requested.',
 };
 
 /**
@@ -59,7 +59,9 @@ interface SlowAnswerNoticeProps {
  * Under an awaited answer: nothing while the wait is usual, then when a refund can be claimed,
  * then the button that claims it. The conversation around it is a live region, so what is
  * visible says it is not announced (`aria-live="off"`), and the status beside it, always
- * mounted so that a change to it is announced, says the same without the number.
+ * mounted so that a change to it is announced, says the same without the number. The words say
+ * where a cancel and a refund are and when, never that they will succeed: a paused fee token
+ * refuses both, and the banner about that is what says so.
  */
 export default function SlowAnswerNotice({
 	createdAt,
@@ -79,7 +81,7 @@ export default function SlowAnswerNotice({
 					data-testid="slow-answer-line"
 					className="ml-10 text-xs text-muted-foreground"
 				>
-					Taking longer than usual. You can cancel, or claim a refund in{' '}
+					Taking longer than usual. Cancel is below, and a refund opens here in{' '}
 					<span className="tabular-nums">{notice.timeLeft}</span>.
 				</p>
 			)}

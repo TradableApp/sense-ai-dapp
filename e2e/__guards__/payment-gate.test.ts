@@ -94,11 +94,36 @@ function attributeOf(source: string, tag: string, marker: string, name: string):
 const disabledOf = (source: string, tag: string, marker: string): string =>
 	attributeOf(source, tag, marker, 'disabled');
 
-/** What decides whether `<tag …>` is rendered. */
+/** Where each `{` still open at `at` stands, the innermost first. */
+function openBracesBefore(source: string, at: number): number[] {
+	const open: number[] = [];
+	let closed = 0;
+	for (let i = at - 1; i >= 0; i -= 1) {
+		if (source[i] === '}') closed += 1;
+		else if (source[i] === '{' && closed > 0) closed -= 1;
+		else if (source[i] === '{') open.push(i);
+	}
+	return open;
+}
+
+/** Whether the `{` at `at` opens a block of statements (`) {`, `=> {`, `else {`), not JSX. */
+const opensBlock = (source: string, at: number) => /(?:\)|=>|\belse)\s*$/.test(source.slice(0, at));
+
+/**
+ * All that can decide whether `<tag …>` is rendered: the source from the outermost JSX `{…}`
+ * around it up to the tag, so every condition it is nested in, whatever braces they hold. It
+ * takes in the siblings before it too, so it can ask too much but not too little. Not read: a
+ * condition given another name outside that `{…}`, and braces inside strings are counted as
+ * braces. Throws when the tag, or a `{…}` around it, cannot be found.
+ */
 function renderConditionOf(source: string, tag: string): string {
-	const shown = new RegExp(`\\{([^{}]*)&& \\(\\s*<${tag}\\b`).exec(source);
-	if (!shown) throw new Error(`no condition before <${tag}>`);
-	return shown[1];
+	const at = source.search(new RegExp(`<${tag}\\b`));
+	if (at === -1) throw new Error(`no <${tag}>`);
+	const outermost = openBracesBefore(source, at)
+		.filter(open => !opensBlock(source, open))
+		.at(-1);
+	if (outermost === undefined) throw new Error(`no condition before <${tag}>`);
+	return source.slice(outermost + 1, at);
 }
 
 /** Whether an expression depends on the payment gate or anything it reads. */
