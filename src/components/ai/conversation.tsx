@@ -35,8 +35,13 @@ export function Conversation({ className, ...props }: ConversationProps) {
 	);
 }
 
+/**
+ * Positioned, so that an absolutely positioned child (a visually hidden `sr-only` status or
+ * description) is placed inside the content it belongs to. Placed against the conversation's
+ * outer box instead, it gives that box blank scroll as tall as the content above it.
+ */
 export function ConversationContent({ className, ...props }: ConversationContentProps) {
-	return <StickToBottom.Content className={cn('p-4', className)} {...props} />;
+	return <StickToBottom.Content className={cn('relative p-4', className)} {...props} />;
 }
 
 export function ConversationScrollButton({ className, ...props }: ConversationScrollButtonProps) {
