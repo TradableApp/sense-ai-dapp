@@ -49,7 +49,8 @@ interface ImportMetaEnv {
 	readonly VITE_STORAGE_GATEWAY_URL: string | undefined;
 	readonly VITE_PAYLOAD_MIRROR_URL: string | undefined;
 	/** The subgraph's query address: an https URL with a path and no user name, password, query
-	 *  or fragment (plain http only for a loopback host on localnet). Unset or malformed stops
+	 *  or fragment, and nothing in the path left to fill in (plain http only for a loopback host,
+	 *  on localnet and in the unit tests' mode). Unset or malformed stops
 	 *  every build and dev server, but localnet and the unit tests may leave it unset; a mainnet
 	 *  one also refuses a Subgraph Studio address. Checked in `vite.config.ts`
 	 *  (`src/config/graphUrlConfig.ts`). Inlined into the bundle, any key in its path included. */

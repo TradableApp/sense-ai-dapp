@@ -32,12 +32,21 @@ function isStudioAddress(url: URL): boolean {
 }
 
 /**
+ * An empty segment inside the path, or a square bracket: a key left out, or the `[api-key]`
+ * placeholder Graph Explorer shows in the address it gives. A slash at the end is not one.
+ */
+const UNFILLED_PATH = /\/\/|[[\]]/;
+
+/**
  * True for an origin and a path and nothing else: no user or password, no query, no fragment,
- * and written as the browser would write it.
+ * written as the browser would write it, with nothing in the path left to fill in.
  */
 function isGraphUrl(value: string, url: URL, mode: string): boolean {
 	return (
-		hasAllowedScheme(url, mode) && url.pathname !== '/' && value === `${url.origin}${url.pathname}`
+		hasAllowedScheme(url, mode) &&
+		url.pathname !== '/' &&
+		!UNFILLED_PATH.test(url.pathname) &&
+		value === `${url.origin}${url.pathname}`
 	);
 }
 
@@ -47,7 +56,8 @@ function isGraphUrl(value: string, url: URL, mode: string): boolean {
  * `vite.config.ts`: found in the browser, the same fault is a history that never loads.
  *
  * The address can hold an API key in its path, so the message describes a refused value by its
- * shape and never repeats any of it: it is printed to a terminal or a CI log.
+ * shape and never repeats its path, its key or any other part the build wrote: it is printed to
+ * a terminal or a CI log. (The Studio reason names Studio's own host, from a constant.)
  */
 export function assertGraphUrlConfig(mode: string, env: Record<string, string | undefined>): void {
 	const value = env.VITE_THE_GRAPH_API_URL ?? '';
@@ -63,7 +73,7 @@ export function assertGraphUrlConfig(mode: string, env: Record<string, string | 
 	}
 	if (url === null || !isGraphUrl(value, url, mode)) {
 		throw new GraphUrlConfigError(
-			`VITE_THE_GRAPH_API_URL must be an https URL with a path and no user name, password, query or fragment, its host in lower case with no default port (plain http only for a loopback host on localnet), for a ${mode} build; got ${describeShape(
+			`VITE_THE_GRAPH_API_URL must be an https URL with a path and no user name, password, query or fragment, its host in lower case with no default port, and no empty path segment or unfilled placeholder such as [api-key] (plain http only for a loopback host, on localnet and in the unit tests), for a ${mode} build; got ${describeShape(
 				value,
 			)}.`,
 		);

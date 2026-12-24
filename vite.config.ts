@@ -50,7 +50,7 @@ export default defineConfig(({ mode, isPreview }) => {
 	// `vite preview` only serves a bundle that already passed this.
 	// So does one that does not name the token that pays its fees, and one whose live reasoning
 	// stream setting is malformed (unset is allowed: the stream is then off). So does one
-	// whose subgraph address is missing (localnet aside) or malformed, or, on mainnet, a Subgraph
+	// whose subgraph address is missing (localnet and the unit tests' mode aside) or malformed, or, on mainnet, a Subgraph
 	// Studio address. A mainnet one that names no Sentry release stops in `buildRelease`, below.
 	if (!isPreview) {
 		const env = loadEnv(mode, process.cwd(), 'VITE_');
