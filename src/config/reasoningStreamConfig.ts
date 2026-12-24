@@ -1,4 +1,5 @@
-// Kept free of imports but this one, so `vite.config.ts` can load it before the `@/` alias exists.
+// Relative imports: `vite.config.ts` loads this file before the `@/` alias exists.
+import hasAllowedScheme from './loopbackHttp';
 import describeShape from '../lib/settingShape';
 
 /** How the dApp reads the stream: one long response per connection, or one short response per poll. */
@@ -18,10 +19,6 @@ export class ReasoningStreamConfigError extends Error {
 	}
 }
 
-/** Modes whose stream may be plain http on a loopback host: the e2e stack's and the unit tests'. */
-const MODES_WITH_LOOPBACK_HTTP = ['localnet', 'test'];
-const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
-
 /**
  * True for an origin with an optional path and nothing else: no trailing slash, no query, no
  * fragment, no user or password. `https:`, or `http:` on a loopback host where allowed.
@@ -35,12 +32,7 @@ function isStreamUrl(value: string, mode: string): boolean {
 	}
 	const path = url.pathname === '/' ? '' : url.pathname;
 	if (value !== `${url.origin}${path}` || value.endsWith('/')) return false;
-	if (url.protocol === 'https:') return true;
-	return (
-		url.protocol === 'http:' &&
-		MODES_WITH_LOOPBACK_HTTP.includes(mode) &&
-		LOOPBACK_HOSTS.includes(url.hostname)
-	);
+	return hasAllowedScheme(url, mode);
 }
 
 /**
