@@ -26,6 +26,50 @@ export const isPastRefundWindow = (createdAt: number, now: number): boolean =>
 export const secondsUntilRefund = (createdAt: number, now: number): number =>
 	Math.max(0, Math.ceil((refundOpensAt(createdAt) - now) / 1000));
 
+/**
+ * How long an answer is awaited before the chat says anything about the wait. Answers measured
+ * on Base Sepolia on 2026-12-23 took about 15 s from the send to the stored answer, so twice
+ * that is unusual.
+ */
+export const SLOW_ANSWER_MS = 30_000;
+
+const MINUTE_S = 60;
+
+/** What the chat says about the refund of an awaited answer, and when that next changes. */
+export type RefundNotice =
+	| { stage: 'none'; changesAt: number }
+	| { stage: 'waiting'; timeLeft: string; changesAt: number }
+	| { stage: 'refundable'; changesAt: null };
+
+/**
+ * The notice at `now` for a prompt sent at `createdAt` (both in milliseconds): nothing while
+ * the wait is usual, then the time left in minutes, rounded up, and in seconds in the last
+ * minute, then the refund itself from the moment it opens.
+ */
+export function refundNotice(createdAt: number, now: number): RefundNotice {
+	const slowAt = createdAt + SLOW_ANSWER_MS;
+	if (now < slowAt) return { stage: 'none', changesAt: slowAt };
+
+	const seconds = secondsUntilRefund(createdAt, now);
+	if (seconds === 0) return { stage: 'refundable', changesAt: null };
+
+	// The number shown goes down by one when only the seconds of the next lower one are left.
+	const changesAtSecondsLeft = (left: number) => refundOpensAt(createdAt) - left * 1000;
+	if (seconds <= MINUTE_S) {
+		return {
+			stage: 'waiting',
+			timeLeft: `${seconds} s`,
+			changesAt: changesAtSecondsLeft(seconds - 1),
+		};
+	}
+	const minutes = Math.ceil(seconds / MINUTE_S);
+	return {
+		stage: 'waiting',
+		timeLeft: `about ${minutes} min`,
+		changesAt: changesAtSecondsLeft((minutes - 1) * MINUTE_S),
+	};
+}
+
 export default function isRefundEligible(
 	submittedAt: number,
 	isAnswered: boolean,

@@ -70,11 +70,11 @@ function openingTagAt(text: string, start: number): string {
 }
 
 /**
- * The `disabled` expression of the `<tag …>` element whose own opening tag holds `marker`
+ * The `name={…}` expression of the `<tag …>` element whose own opening tag holds `marker`
  * (the handler that sends). Only that tag is read, so no other element's attribute can
- * stand in for it. Throws when the element or its `disabled` cannot be found.
+ * stand in for it. Throws when the element or the attribute cannot be found.
  */
-function disabledOf(source: string, tag: string, marker: string): string {
+function attributeOf(source: string, tag: string, marker: string, name: string): string {
 	const at = source.indexOf(marker);
 	if (at === -1) throw new Error(`${marker} not found`);
 	const start = source.lastIndexOf(`<${tag}`, at);
@@ -82,12 +82,48 @@ function disabledOf(source: string, tag: string, marker: string): string {
 	const opening = openingTagAt(source, start);
 	// The tag's last character is at start + opening.length - 1; a marker after it is outside.
 	if (start + opening.length <= at) throw new Error(`${marker} is not inside a <${tag}> tag`);
-	const attribute = opening.search(/\sdisabled=\{/);
-	if (attribute === -1) throw new Error(`the <${tag}> with ${marker} has no disabled`);
+	const attribute = opening.search(new RegExp(`\\s${name}=\\{`));
+	if (attribute === -1) throw new Error(`the <${tag}> with ${marker} has no ${name}`);
 	const open = opening.indexOf('{', attribute);
 	const close = closingBrace(opening, open);
-	if (close === -1) throw new Error(`the disabled of <${tag}> never closes`);
+	if (close === -1) throw new Error(`the ${name} of <${tag}> never closes`);
 	return opening.slice(open + 1, close).trim();
+}
+
+/** The `disabled` expression of the element that sends: see `attributeOf`. */
+const disabledOf = (source: string, tag: string, marker: string): string =>
+	attributeOf(source, tag, marker, 'disabled');
+
+/** Where each `{` still open at `at` stands, the innermost first. */
+function openBracesBefore(source: string, at: number): number[] {
+	const open: number[] = [];
+	let closed = 0;
+	for (let i = at - 1; i >= 0; i -= 1) {
+		if (source[i] === '}') closed += 1;
+		else if (source[i] === '{' && closed > 0) closed -= 1;
+		else if (source[i] === '{') open.push(i);
+	}
+	return open;
+}
+
+/** Whether the `{` at `at` opens a block of statements (`) {`, `=> {`, `else {`), not JSX. */
+const opensBlock = (source: string, at: number) => /(?:\)|=>|\belse)\s*$/.test(source.slice(0, at));
+
+/**
+ * All that can decide whether `<tag …>` is rendered: the source from the outermost JSX `{…}`
+ * around it up to the tag, so every condition it is nested in, whatever braces they hold. It
+ * takes in the siblings before it too, so it can ask too much but not too little. Not read: a
+ * condition given another name outside that `{…}`, and braces inside strings are counted as
+ * braces. Throws when the tag, or a `{…}` around it, cannot be found.
+ */
+function renderConditionOf(source: string, tag: string): string {
+	const at = source.search(new RegExp(`<${tag}\\b`));
+	if (at === -1) throw new Error(`no <${tag}>`);
+	const outermost = openBracesBefore(source, at)
+		.filter(open => !opensBlock(source, open))
+		.at(-1);
+	if (outermost === undefined) throw new Error(`no condition before <${tag}>`);
+	return source.slice(outermost + 1, at);
 }
 
 /** Whether an expression depends on the payment gate or anything it reads. */
@@ -322,8 +358,29 @@ describe('where the payment gate is asked', () => {
 	it('the cancel and refund buttons are never disabled by the gate', () => {
 		const chat = code('src/features/chat/Chat.tsx');
 		const cancel = disabledOf(chat, 'PromptInputCancel', 'onClick={handleCancelPrompt}');
-		const refund = disabledOf(chat, 'Button', 'processRefundMutation.mutate(');
-		[cancel, refund].forEach(expression => expect(isGatedByCheck(expression)).toBe(false));
+		expect(isGatedByCheck(cancel)).toBe(false);
+
+		// The chat hands the refund to the notice under the awaited answer, which holds the button.
+		const marker = 'processRefundMutation.mutate(';
+		expect(attributeOf(chat, 'SlowAnswerNotice', marker, 'isRefundPending')).toBe(
+			'processRefundMutation.isPending',
+		);
+		expect(isGatedByCheck(attributeOf(chat, 'SlowAnswerNotice', marker, 'onRefund'))).toBe(false);
+
+		const notice = code('src/features/chat/SlowAnswerNotice.tsx');
+		expect(disabledOf(notice, 'Button', 'onClick={onRefund}')).toBe('isRefundPending');
+		expect(isGatedByCheck(notice)).toBe(false);
+	});
+
+	// Whether the notice is shown at all must not depend on the gate either.
+	it('the refund notice is shown whatever the gate says', () => {
+		const chat = code('src/features/chat/Chat.tsx');
+		expect(chat.split('<SlowAnswerNotice').length - 1, 'places the notice is shown').toBe(1);
+		const condition = renderConditionOf(chat, 'SlowAnswerNotice');
+
+		// The awaited answer is what decides, so what was read is the condition itself.
+		expect(condition).toContain('isAiThinking');
+		expect(isGatedByCheck(condition)).toBe(false);
 	});
 
 	// A modal dialog's backdrop hides the page banner, so each dialog for a paying action
@@ -412,6 +469,14 @@ describe('how the guard reads the button that sends a refund', () => {
 		expect(isGatedByCheck(disabledOf(source, 'Button', marker))).toBe(true);
 	});
 
+	it('reads another attribute of the element that is handed the refund', () => {
+		const source = `<Notice onRefund={() => ${marker}{ id: 1 })} isRefundPending={isRefundSwitchedOff} />`;
+
+		const pending = attributeOf(source, 'Notice', marker, 'isRefundPending');
+		expect(isGatedByCheck(pending)).toBe(true);
+		expect(() => attributeOf(source, 'Notice', marker, 'isPending')).toThrow(/no isPending/);
+	});
+
 	it('does not count a marker that starts right after the tag closes as inside it', () => {
 		const source = `<Button disabled={isRefundSwitchedOff}>${marker}{ id: 1 })</Button>`;
 
@@ -430,6 +495,41 @@ describe('how the guard reads the button that sends a refund', () => {
 	it('fails when the button cannot be found', () => {
 		expect(() => disabledOf('<Button disabled={x}>Refund</Button>', 'Button', marker)).toThrow();
 		expect(() => disabledOf(`<Link onClick={() => ${marker})} />`, 'Button', marker)).toThrow();
+	});
+});
+
+describe('how the guard reads what decides whether the refund notice is shown', () => {
+	const NOTICE = '(\n\t<SlowAnswerNotice createdAt={message.createdAt} />\n)';
+	/** The chat around it: the component reads the gate, for its composer. */
+	const inChat = (turn: string) =>
+		`function Chat() {\n\tconst off = paymentGate.blocks('prompt');\n\treturn (\n<Log>{messages.map(message => {\nif (message.isUser) {\nreturn null;\n}\nreturn (<div className="turn">${turn}</div>);\n})}</Log>);\n}`;
+	const isGated = (turn: string) =>
+		isGatedByCheck(renderConditionOf(inChat(turn), 'SlowAnswerNotice'));
+
+	it.each([
+		['plain', `{isAiThinking && !view?.answer && ${NOTICE}}`],
+		['with a nested brace', `{isAiThinking && isShown({ id: message.id }) && ${NOTICE}}`],
+		['inside another', `{isAiThinking && (<div>{message.createdAt && ${NOTICE}}</div>)}`],
+	])('passes a condition that does not ask the gate: %s', (_, turn) => {
+		expect(isGated(turn)).toBe(false);
+	});
+
+	it.each([
+		['alone', `{!arePromptsSwitchedOff && ${NOTICE}}`],
+		['before a nested brace', `{!paymentGate.blocks('prompt') && isShown({ id }) && ${NOTICE}}`],
+		['inside a nested brace', `{isShown({ off: arePromptsSwitchedOff }) && ${NOTICE}}`],
+		['in an enclosing condition', `{!arePromptsSwitchedOff && (<div>{isSlow && ${NOTICE}}</div>)}`],
+		[
+			'around a block',
+			`{!arePromptsSwitchedOff && rows.map(row => { return isSlow && ${NOTICE}; })}`,
+		],
+		['in a ternary', `{arePromptsSwitchedOff ? null : ${NOTICE}}`],
+	])('fails a condition that asks the gate: %s', (_, turn) => {
+		expect(isGated(turn)).toBe(true);
+	});
+
+	it('fails when the notice cannot be found', () => {
+		expect(() => renderConditionOf(inChat('{isSlow && <Other />}'), 'SlowAnswerNotice')).toThrow();
 	});
 });
 
