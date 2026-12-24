@@ -84,7 +84,7 @@ describe('the subgraph address setting', () => {
 			expect(message).toContain('https://gateway.thegraph.com/api/…/subgraphs/id/…');
 		});
 
-		it.each(['testnet', 'production', 'localnet'])('lets a %s build through', mode => {
+		it.each(['testnet', 'production', 'localnet', 'test'])('lets a %s build through', mode => {
 			expect(check(mode, STUDIO)).not.toThrow();
 		});
 

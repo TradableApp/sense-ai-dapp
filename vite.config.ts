@@ -49,9 +49,10 @@ export default defineConfig(({ mode, isPreview }) => {
 	// A build or dev server that cannot name its local store stops here, with the reason.
 	// `vite preview` only serves a bundle that already passed this.
 	// So does one that does not name the token that pays its fees, and one whose live reasoning
-	// stream setting is malformed (unset is allowed: the stream is then off). So does one
-	// whose subgraph address is missing (localnet and the unit tests' mode aside) or malformed, or, on mainnet, a Subgraph
-	// Studio address. A mainnet one that names no Sentry release stops in `buildRelease`, below.
+	// stream setting is malformed (unset is allowed: the stream is then off). So does one whose
+	// subgraph address is missing (localnet and the unit tests' mode aside) or malformed, or, on
+	// mainnet, a Subgraph Studio address. A mainnet one that names no Sentry release stops in
+	// `buildRelease`, below.
 	if (!isPreview) {
 		const env = loadEnv(mode, process.cwd(), 'VITE_');
 		assertLocalStoreConfig(mode, env);
