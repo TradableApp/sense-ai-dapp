@@ -9,6 +9,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 import svgr from 'vite-plugin-svgr';
 
 import { assertFeeTokenConfig } from './src/config/feeTokenConfig';
+import { assertGraphUrlConfig } from './src/config/graphUrlConfig';
 import { assertReasoningStreamConfig } from './src/config/reasoningStreamConfig';
 import { assertSentryReleaseConfig, sentryReleaseFor } from './src/config/sentryRelease';
 import { assertLocalStoreConfig } from './src/lib/localStoreName';
@@ -48,13 +49,15 @@ export default defineConfig(({ mode, isPreview }) => {
 	// A build or dev server that cannot name its local store stops here, with the reason.
 	// `vite preview` only serves a bundle that already passed this.
 	// So does one that does not name the token that pays its fees, and one whose live reasoning
-	// stream setting is malformed (unset is allowed: the stream is then off). A mainnet one that
-	// names no Sentry release stops in `buildRelease`, below.
+	// stream setting is malformed (unset is allowed: the stream is then off). So does one
+	// whose subgraph address is missing (localnet aside) or malformed, or, on mainnet, a Subgraph
+	// Studio address. A mainnet one that names no Sentry release stops in `buildRelease`, below.
 	if (!isPreview) {
 		const env = loadEnv(mode, process.cwd(), 'VITE_');
 		assertLocalStoreConfig(mode, env);
 		assertFeeTokenConfig(mode, env);
 		assertReasoningStreamConfig(mode, env);
+		assertGraphUrlConfig(mode, env);
 	}
 
 	const isProduction = mode === 'mainnet' || mode === 'testnet' || mode === 'production';
