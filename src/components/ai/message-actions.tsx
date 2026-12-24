@@ -16,6 +16,7 @@ import {
 	ThumbsUp,
 } from 'lucide-react';
 
+import MessageActionRow from '@/components/ai/message-action-row';
 import SENDING_REASON from '@/components/ai/sendingReason';
 import SwitchedOffButton from '@/components/ai/switched-off-button';
 import { Button } from '@/components/ui/button';
@@ -201,7 +202,7 @@ export default function MessageActions({
 	const showPagination = versionInfo && versionInfo.siblings.length > 1;
 
 	return (
-		<div className="-mt-3 ml-0 md:ml-10 flex items-center gap-2 overflow-x-auto">
+		<MessageActionRow>
 			{showPagination && (
 				<div className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
 					<Button
@@ -350,6 +351,6 @@ export default function MessageActions({
 					Read aloud
 				</DropdownMenuItem> */}
 			</DropdownAction>
-		</div>
+		</MessageActionRow>
 	);
 }

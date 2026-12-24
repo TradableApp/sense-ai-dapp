@@ -1,7 +1,9 @@
+import { useLayoutEffect } from 'react';
+
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { Reasoning, ReasoningContent } from './reasoning';
+import { Reasoning, ReasoningContent, ReasoningTrigger } from './reasoning';
 
 const motion = vi.hoisted(() => ({ reduced: false }));
 vi.mock('motion/react', () => ({ useReducedMotion: () => motion.reduced }));
@@ -303,5 +305,66 @@ describe('ReasoningContent once the stored answer lands, or a run starts again',
 		});
 
 		expect(descriptions()).toEqual(['NEW zero', 'NEW one']);
+	});
+});
+
+describe('Reasoning opening and closing by itself', () => {
+	const steps = [{ title: 'Reading', description: 'Checked recent sentiment.' }];
+	const committed: Array<string | null | undefined> = [];
+	const trigger = () => screen.getByRole('button', { name: /Thinking/ });
+
+	/** Records the state each commit reaches the page with, before any effect could correct it. */
+	function CommitProbe() {
+		useLayoutEffect(() => {
+			committed.push(document.querySelector('button')?.getAttribute('aria-expanded'));
+		});
+		return null;
+	}
+	const view = (isAnswerShowing: boolean) => (
+		<>
+			<Reasoning isStreaming isAnswerShowing={isAnswerShowing} reasoningSteps={steps}>
+				<ReasoningTrigger />
+				<ReasoningContent reasoningSteps={steps} data-testid="panel" />
+			</Reasoning>
+			<CommitProbe />
+		</>
+	);
+
+	it('closes in the very commit that shows the answer, not in one after it', () => {
+		const { rerender } = render(view(false));
+		expect(trigger().getAttribute('aria-expanded')).toBe('true');
+		committed.length = 0;
+
+		rerender(view(true));
+
+		expect(committed[0]).toBe('false');
+		expect(screen.queryByTestId('reasoning-step')).toBeNull();
+	});
+
+	it('fades out only for the user: a fade would hold its space under the answer', () => {
+		render(view(false));
+		const fadesOut = () =>
+			screen.getByTestId('panel').className.includes('data-[state=closed]:animate-out');
+		expect(fadesOut()).toBe(false);
+
+		fireEvent.click(trigger());
+
+		expect(fadesOut()).toBe(true);
+	});
+
+	it.each([1, 2])('is still automatic after %s clicks made before there was a step', clicks => {
+		const awaiting = (shown: typeof steps) => (
+			<Reasoning isStreaming reasoningSteps={shown}>
+				<ReasoningTrigger />
+			</Reasoning>
+		);
+		const { rerender } = render(awaiting([]));
+		for (let i = 0; i < clicks; i += 1) fireEvent.click(trigger());
+		expect(trigger().getAttribute('aria-expanded')).toBe('false');
+
+		rerender(awaiting(steps));
+		expect(trigger().getAttribute('aria-expanded')).toBe('true');
+		rerender(view(true));
+		expect(screen.queryByTestId('reasoning-step')).toBeNull();
 	});
 });

@@ -60,7 +60,7 @@ import { useAppDispatch, useAppSelector, useAppStore } from '@/store/hooks';
 import ActivatePlanCTA from './ActivatePlanCTA';
 import { cancelWindow } from './cancelWindow';
 import ComposerHoldNotices, { composerHoldDescription } from './ComposerHoldNotices';
-import { AssistantReasoning, LiveAnswerTurn, ProvisionalAnswer } from './LiveAnswer';
+import { AssistantReasoning, ProvisionalAnswer } from './LiveAnswer';
 import MarkdownText from './markdown';
 import isQueryAhead from './messageReconcile';
 import isNewDraft from './newDraft';
@@ -71,6 +71,7 @@ import useAnswerRatings from './useAnswerRatings';
 import useHeldBranchRefresh from './useHeldBranchRefresh';
 import useOneSendAtATime from './useOneSendAtATime';
 import useUnsavedSendHold from './useUnsavedSendHold';
+import withLiveAnswers from './withLiveAnswers';
 
 interface BranchInfoProps {
 	originalConversationId: string | number;
@@ -255,6 +256,15 @@ export default function Chat() {
 		if (!currentId || !messageMap.has(currentId)) {
 			const lastMsg = allMessages.at(-1);
 			currentId = lastMsg ? String(lastMsg.id) : undefined;
+		}
+		// A prompt whose answer has landed is drawn with it at once. The effect that moves the active
+		// message on runs a render later, and in between the answer would be gone from the page.
+		if (currentId && messageMap.get(currentId)?.role === 'user') {
+			// Sorted here, on a copy: the latest answer is the one wanted whatever order the map holds.
+			const answers = (parentToChildrenMap[currentId] ?? [])
+				.filter(m => m.role === 'assistant')
+				.sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
+			currentId = String(answers.at(-1)?.id ?? currentId);
 		}
 
 		// Trace path backwards
@@ -937,7 +947,7 @@ export default function Chat() {
 						</div>
 					)}
 
-					{messagesToDisplay.map(message => {
+					{withLiveAnswers(messagesToDisplay, answerIds, live.viewFor).map(message => {
 						if (message.id === editingMessageId) {
 							return (
 								<div key={message.id} className="space-y-3">
@@ -1033,12 +1043,6 @@ export default function Chat() {
 										onNavigate={handleNavigate}
 									/>
 								</div>
-								{message.status === 'pending' &&
-									message.answerMessageId &&
-									!answerIds.has(String(message.answerMessageId)) && (
-										<LiveAnswerTurn live={live.viewFor(message.answerMessageId)} />
-									)}
-
 								{message.id &&
 									currentConversation?.branchedAtMessageId === message.id &&
 									currentConversation?.branchedFromConversationId && (

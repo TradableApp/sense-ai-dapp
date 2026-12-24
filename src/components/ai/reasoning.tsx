@@ -36,7 +36,10 @@ interface SourceItem {
 
 interface ReasoningContextValue {
 	isStreaming: boolean;
+	isAnswerShowing: boolean;
 	isOpen: boolean;
+	/** True until the user opens or closes it. */
+	isAutomatic: boolean;
 	setIsOpen: (_open: boolean) => void;
 	reasoningDuration?: number;
 	reasoningSteps?: ReasoningStep[];
@@ -44,8 +47,18 @@ interface ReasoningContextValue {
 
 interface ReasoningProps {
 	className?: string;
+	/** True while the stored answer has no content: steps are typed out as they arrive. */
 	isStreaming?: boolean;
+	/**
+	 * True once answer text shows under it, provisional or stored: it then folds away by itself,
+	 * and its trigger reads as it will over the stored answer, so nothing changes when that lands.
+	 */
+	isAnswerShowing?: boolean;
 	open?: boolean;
+	/**
+	 * True starts it open as if the user had opened it: it then neither opens nor folds away by
+	 * itself. False (the default) leaves it automatic until the user touches it.
+	 */
 	defaultOpen?: boolean;
 	onOpenChange?: (_open: boolean) => void;
 	reasoningDuration?: number;
@@ -90,13 +103,13 @@ interface TypedText {
 	text: string;
 }
 
-const AUTO_CLOSE_DELAY = 1000;
 const TYPING_INTERVAL = 30;
 
 export const Reasoning = memo(
 	({
 		className,
 		isStreaming = false,
+		isAnswerShowing = false,
 		open,
 		defaultOpen = false,
 		onOpenChange,
@@ -105,46 +118,42 @@ export const Reasoning = memo(
 		children,
 		...props
 	}: ReasoningProps) => {
-		const [isOpen, setIsOpen] = useControllableState({
+		// How the user left it; undefined until they touch it (or a caller says so).
+		const [chosenOpen, setIsOpen] = useControllableState<boolean | undefined>({
 			prop: open,
-			defaultProp: defaultOpen,
-			onChange: onOpenChange,
+			defaultProp: defaultOpen ? true : undefined,
+			onChange: next => onOpenChange?.(next ?? false),
 		});
-
-		const [hasAutoClosed, setHasAutoClosed] = useState(false);
-		const hasAutoOpenedRef = useRef(false);
-
-		useEffect(() => {
-			// Only auto-open if streaming AND there are thoughts to display
-			if (
-				isStreaming &&
-				(reasoningSteps?.length ?? 0) > 0 &&
-				!isOpen &&
-				!hasAutoOpenedRef.current
-			) {
-				setIsOpen(true);
-				hasAutoOpenedRef.current = true;
-			} else if (!isStreaming && isOpen && !defaultOpen && !hasAutoClosed) {
-				const timer = setTimeout(() => {
-					setIsOpen(false);
-					setHasAutoClosed(true);
-				}, AUTO_CLOSE_DELAY);
-				return () => clearTimeout(timer);
-			}
-			if (!isStreaming) {
-				hasAutoOpenedRef.current = false;
-			}
-			return undefined;
-		}, [isStreaming, isOpen, defaultOpen, setIsOpen, hasAutoClosed, reasoningSteps]);
-
-		const handleOpenChange = (newOpen: boolean) => {
-			setIsOpen(newOpen);
-			setHasAutoClosed(true);
+		const isAutomatic = chosenOpen === undefined;
+		// Until then it is open while there are live steps and no answer text yet. Worked out in
+		// the render, not in an effect or on a timer, so it folds away in the same paint that
+		// first shows the answer, and never while the answer is being read.
+		const hasSteps = (reasoningSteps?.length ?? 0) > 0;
+		const isOpen = chosenOpen ?? (isStreaming && hasSteps && !isAnswerShowing);
+		// Before the first step there is nothing to open or close, so a click then chooses nothing.
+		const handleOpenChange = (next: boolean) => {
+			if (hasSteps) setIsOpen(next);
 		};
 
 		const contextValue = useMemo(
-			() => ({ isStreaming, isOpen, setIsOpen, reasoningDuration, reasoningSteps }),
-			[isStreaming, isOpen, setIsOpen, reasoningDuration, reasoningSteps],
+			() => ({
+				isStreaming,
+				isAnswerShowing,
+				isOpen,
+				isAutomatic,
+				setIsOpen,
+				reasoningDuration,
+				reasoningSteps,
+			}),
+			[
+				isStreaming,
+				isAnswerShowing,
+				isOpen,
+				isAutomatic,
+				setIsOpen,
+				reasoningDuration,
+				reasoningSteps,
+			],
 		);
 
 		return (
@@ -163,7 +172,9 @@ export const Reasoning = memo(
 );
 
 export const ReasoningTrigger = memo(({ className, hidden, ...props }: ReasoningTriggerProps) => {
-	const { isStreaming, isOpen, reasoningDuration, reasoningSteps } = useReasoning();
+	const { isStreaming, isAnswerShowing, isOpen, reasoningDuration, reasoningSteps } =
+		useReasoning();
+	const isThinking = isStreaming && !isAnswerShowing;
 	return (
 		<CollapsibleTrigger
 			className={cn(
@@ -173,11 +184,11 @@ export const ReasoningTrigger = memo(({ className, hidden, ...props }: Reasoning
 			)}
 			{...props}
 		>
-			{(isStreaming || (reasoningDuration ?? 0) > 0 || (reasoningSteps?.length ?? 0) > 0) && (
+			{(isThinking || (reasoningDuration ?? 0) > 0 || (reasoningSteps?.length ?? 0) > 0) && (
 				<BrainIcon className="size-4" />
 			)}
 
-			{isStreaming ? (
+			{isThinking ? (
 				<p>Thinking...</p>
 			) : (reasoningDuration ?? 0) > 0 ? (
 				<p>Thought for {reasoningDuration} seconds</p>
@@ -203,7 +214,7 @@ export const ReasoningContent = memo(
 		currentAttempt,
 		...props
 	}: ReasoningContentProps) => {
-		const { isStreaming } = useReasoning();
+		const { isStreaming, isAutomatic } = useReasoning();
 		const reduceMotion = useReducedMotion();
 		// What is being typed at each position, with the description it is typing. It is shown only
 		// while the answer is awaited and only under a step with that same description: once the
@@ -301,7 +312,10 @@ export const ReasoningContent = memo(
 			<CollapsibleContent
 				className={cn(
 					'mt-4 text-sm',
-					'data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2 data-[state=open]:slide-in-from-top-2 text-popover-foreground outline-none data-[state=closed]:animate-out data-[state=open]:animate-in',
+					'data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2 data-[state=open]:slide-in-from-top-2 text-popover-foreground outline-none data-[state=open]:animate-in',
+					// While it fades out it still takes its space, and the answer under it would move
+					// once the fade ends; so it fades only when the user closes it.
+					!isAutomatic && 'data-[state=closed]:animate-out',
 					className ?? '',
 				)}
 				// Live steps change as they are typed; inside the conversation's log that would be

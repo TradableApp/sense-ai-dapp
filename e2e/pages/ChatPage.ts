@@ -55,12 +55,16 @@ export class ChatPage {
 		await expect(this.cancelToast).toBeHidden({ timeout: 5_000 });
 	}
 
-	/** Loading / thinking indicator while awaiting oracle response. The assistant
-	 *  message renders a Reasoning block ("Thinking…") while content is empty. It stays while a
-	 *  provisional answer from the live stream is shown (that answer is not stored content), so
-	 *  "hidden" still means the stored answer has landed. */
+	/** Shown while an answer is awaited: the "Thinking..." text until answer text shows, then the
+	 *  live stream's provisional answer, which takes its place in the same render (the two
+	 *  conditions in LiveAnswer.tsx and Chat.tsx are each other's opposite while the stored answer
+	 *  has no content). So "hidden", once it has been visible, means the stored answer has landed
+	 *  or the prompt was cancelled. */
 	get thinkingIndicator() {
-		return this.page.getByText(/thinking/i).first();
+		return this.page
+			.getByText(/thinking/i)
+			.or(this.page.getByTestId('live-provisional-answer'))
+			.first();
 	}
 
 	/** All STORED AI answer bubbles. The `.is-assistant` class is only present once an
@@ -131,10 +135,11 @@ export class ChatPage {
 
 	/**
 	 * Opens the stored answer's reasoning block. With the live stream on, the block opens by itself
-	 * while steps arrive and closes a second after the stored answer lands; a click inside that
-	 * second would close it. So this waits for it to be closed, opens it, and checks it is open.
+	 * while steps arrive and folds away as the answer text appears, so once the stored answer is
+	 * shown it is closed and stays closed. This waits for that, opens it, and checks it is open.
 	 */
 	async expandReasoning() {
+		await expect(this.latestAiMessage).toBeVisible({ timeout: 15_000 });
 		await expect(this.reasoningTrigger).toHaveAttribute('aria-expanded', 'false', {
 			timeout: 15_000,
 		});
@@ -333,7 +338,7 @@ export class ChatPage {
 	 * Regenerates and waits for the answer to SWITCH to the new version. With version
 	 * semantics the answer is replaced (not appended): the pager advances to
 	 * "{expectedVersions} / {expectedVersions}" and the new answer re-hydrates (the
-	 * active assistant bubble briefly shows "Thinking…" then renders content again).
+	 * active assistant bubble briefly shows as awaited, then renders content again).
 	 */
 	async regenerateAndWaitForNewVersion(
 		mode: 'default' | 'detailed' | 'concise',
@@ -345,7 +350,7 @@ export class ChatPage {
 			new RegExp(`^\\s*${expectedVersions}\\s*/\\s*${expectedVersions}\\s*$`),
 			{ timeout: timeoutMs },
 		);
-		// The regenerated answer hydrated — content rendered, not stuck on "Thinking…".
+		// The regenerated answer hydrated — stored content rendered, no longer awaited.
 		await expect(this.thinkingIndicator).toBeHidden({ timeout: timeoutMs });
 		await expect(this.assistantMessages).toHaveCount(1);
 	}

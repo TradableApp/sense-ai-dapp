@@ -1,13 +1,13 @@
-import { useId } from 'react';
-
 import senseaiLogo from '@/assets/logos/senseai-logo.svg';
 import { Message, MessageAvatar, MessageContent } from '@/components/ai/message';
+import MessageActionRow from '@/components/ai/message-action-row';
 import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/components/ai/reasoning';
 import type { LiveAnswerState } from '@/lib/liveReasoning/liveReducer';
 import { storedAnswerAttempt } from '@/lib/reasoningAttempts';
 import type { ActiveMessage } from '@/store/chatSlice';
 
 import MarkdownText from './markdown';
+import ProvisionalMark from './ProvisionalMark';
 
 /**
  * The parts of an answer the live reasoning overlay can fill while the stored answer is
@@ -19,59 +19,23 @@ const asArray = <T,>(value: unknown): T[] | undefined =>
 	Array.isArray(value) ? (value as T[]) : undefined;
 
 /**
- * Says the answer above it is provisional. A real button, so it is reachable by Tab and has an
- * accessible name; its explanation is its description, shown on hover and focus. Motion is
- * opacity and transform only, and none under reduced motion.
- */
-export function ProvisionalMark() {
-	const explanationId = useId();
-	return (
-		<span className="group/mark relative inline-flex">
-			<button
-				type="button"
-				data-testid="live-provisional-mark"
-				aria-describedby={explanationId}
-				className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-amber-500/60 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-amber-700 transition-[transform,background-color] duration-150 hover:-translate-y-px hover:bg-amber-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-1 active:translate-y-0 dark:text-amber-300 motion-reduce:transition-none motion-reduce:hover:translate-y-0"
-			>
-				<span
-					aria-hidden
-					className="size-1.5 rounded-full bg-amber-500 animate-pulse motion-reduce:animate-none"
-				/>
-				Not yet confirmed
-			</button>
-			<span
-				id={explanationId}
-				role="tooltip"
-				className="pointer-events-none absolute left-0 top-full z-10 mt-1.5 w-64 translate-y-1 rounded-md border bg-popover p-2 text-xs normal-case text-popover-foreground opacity-0 shadow-md transition-[opacity,transform] duration-150 group-focus-within/mark:translate-y-0 group-focus-within/mark:opacity-100 group-hover/mark:translate-y-0 group-hover/mark:opacity-100 motion-reduce:transition-none"
-			>
-				Shown as the answer was written. It is replaced by the confirmed answer from your history
-				when that arrives.
-			</span>
-		</span>
-	);
-}
-
-/**
  * The answer text from the live stream, before the stored answer lands. It is not announced as
  * it arrives (`aria-live="off"` inside the conversation's log): the stored answer that replaces
- * it is, so the answer is read out once.
+ * it is, so the answer is read out once. It is laid out as the stored answer is in `Chat.tsx`,
+ * its mark in the row the actions take, so nothing moves when the stored one replaces it.
  */
 export function ProvisionalAnswer({ text }: { text: string }) {
 	return (
-		<div
-			data-testid="live-provisional-answer"
-			aria-live="off"
-			className="ph-no-capture space-y-1.5"
-		>
+		<div data-testid="live-provisional-answer" aria-live="off" className="ph-no-capture space-y-3">
 			<Message from="assistant" answerState="provisional" className="items-start">
-				<MessageContent className="border border-dashed border-amber-500/40">
+				<MessageContent>
 					<MarkdownText paragraphs="inline">{text}</MarkdownText>
 				</MessageContent>
 				<MessageAvatar src={senseaiLogo} name="SenseAI" />
 			</Message>
-			<div className="ml-10">
+			<MessageActionRow>
 				<ProvisionalMark />
-			</div>
+			</MessageActionRow>
 		</div>
 	);
 }
@@ -98,8 +62,10 @@ export function AssistantReasoning({ message, live, isThinking }: AssistantReaso
 		<div className="ph-no-capture ml-10">
 			<Reasoning
 				isStreaming={isThinking}
+				isAnswerShowing={!isThinking || Boolean(live?.answer)}
 				defaultOpen={false}
-				reasoningDuration={message.reasoningDuration}
+				// The answer frame carries the duration the record stores.
+				reasoningDuration={shown ? shown.answer?.reasoningDuration : message.reasoningDuration}
 				reasoningSteps={steps}
 			>
 				<ReasoningTrigger hidden={!hasReasoning} />
@@ -118,22 +84,6 @@ export function AssistantReasoning({ message, live, isThinking }: AssistantReaso
 					Retrying. The steps shown may be replaced.
 				</p>
 			)}
-		</div>
-	);
-}
-
-/**
- * A prompt sent from another device is known here only from the sync, with no answer
- * placeholder: its live steps and provisional answer are shown after it, and nothing at all
- * when nothing live has arrived.
- */
-export function LiveAnswerTurn({ live }: { live: LiveAnswerState | undefined }) {
-	if (!live || (live.steps.length === 0 && !live.answer)) return null;
-	const placeholder: ActiveMessage = { id: live.answerMessageId, role: 'assistant', content: null };
-	return (
-		<div className="space-y-3">
-			<AssistantReasoning message={placeholder} live={live} isThinking />
-			{live.answer && <ProvisionalAnswer text={live.answer.text} />}
 		</div>
 	);
 }

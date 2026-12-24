@@ -192,6 +192,67 @@ describe('the live overlay in the chat', () => {
 		expect(screen.queryByRole('button', { name: /Try again/ })).toBeNull();
 	});
 
+	// The e2e page object reads "an answer is awaited" as either of the two being shown.
+	it('shows either "Thinking..." or the provisional answer, never both or neither, until the stored one', () => {
+		const shown = () => ({
+			thinking: screen.queryByText('Thinking...') !== null,
+			provisional: screen.queryByTestId('live-provisional-answer') !== null,
+		});
+		const { rerender } = renderChat();
+		const redraw = (view?: LiveAnswerState) => {
+			live.views = view ? new Map([['42', view]]) : new Map();
+			act(() => rerender(<Chat />));
+			return shown();
+		};
+		const answered = (text: string) => liveView({ answer: { text, answerMessageCID: 'bafy1' } });
+
+		expect(shown()).toEqual({ thinking: true, provisional: false });
+		expect(redraw(liveView())).toEqual({ thinking: true, provisional: false });
+		expect(redraw(answered('Prices rose.'))).toEqual({ thinking: false, provisional: true });
+		expect(redraw(answered(''))).toEqual({ thinking: false, provisional: true });
+		// The live view can be cleared with the answer still awaited (an abandoned run).
+		expect(redraw()).toEqual({ thinking: true, provisional: false });
+
+		redraw(answered('Prices rose.'));
+		chatState.value = {
+			activeConversationId: '5',
+			activeConversationMessages: [PROMPT, { ...PLACEHOLDER, content: 'Prices rose.' }],
+		};
+		expect(redraw()).toEqual({ thinking: false, provisional: false });
+		expect(document.querySelector('[data-answer-state="stored"]')).not.toBeNull();
+	});
+
+	it('draws a prompt with the latest of its answers, and the earlier one stays selectable', () => {
+		const answer = (id: string, content: string, createdAt: number) => ({
+			...PLACEHOLDER,
+			id,
+			content,
+			createdAt,
+		});
+		// The prompt is last, so it is the active message; the later answer is listed first, so only
+		// `createdAt` says which is the latest.
+		chatState.value = {
+			activeConversationId: '5',
+			activeConversationMessages: [
+				answer('43', 'The regenerated answer.', 2_000),
+				answer('42', 'The first answer.', 1_000),
+				PROMPT,
+			],
+		};
+
+		renderChat();
+
+		expect(screen.getByText('The regenerated answer.')).toBeTruthy();
+		expect(screen.queryByText('The first answer.')).toBeNull();
+		expect(screen.getByText('2 / 2')).toBeTruthy();
+
+		fireEvent.click(screen.getByRole('button', { name: 'Previous version' }));
+
+		expect(screen.getByText('The first answer.')).toBeTruthy();
+		expect(screen.queryByText('The regenerated answer.')).toBeNull();
+		expect(screen.getByText('1 / 2')).toBeTruthy();
+	});
+
 	it('does not type the stored answer again when it lands after the provisional one', () => {
 		live.views.set('42', liveView({ answer: { text: 'Prices rose.', answerMessageCID: 'bafy1' } }));
 		live.provisional.add('42');
@@ -209,6 +270,186 @@ describe('the live overlay in the chat', () => {
 		const bubbles = [...document.querySelectorAll('.is-assistant')];
 		expect(bubbles.map(b => b.getAttribute('data-answer-state'))).toEqual(['stored']);
 		expect(screen.queryByTestId('live-provisional-mark')).toBeNull();
+	});
+
+	const LIVE_STEPS = [
+		{ title: 'Reading market context', description: 'Checked sentiment.', attempt: 1 },
+	];
+	it.each([
+		['steps and a duration', LIVE_STEPS, 7],
+		['steps and no duration', LIVE_STEPS, undefined],
+		['a duration and no steps', [], 7],
+		['neither', [], undefined],
+	])(
+		'draws the provisional answer exactly as the stored one, with %s',
+		(_name, steps, duration) => {
+			// Read from the page before and after the stored answer lands: the same boxes in the same
+			// order with the same classes are what keeps the text from moving.
+			const laidOut = (bubble: Element | null, control: HTMLElement) => ({
+				// The whole row above the answer: what it says, its icons and its classes.
+				reasoningRow: document.querySelector('.not-prose > button')?.outerHTML,
+				bubble: bubble?.className,
+				content: bubble?.firstElementChild?.className,
+				stack: [...(bubble?.parentElement?.classList ?? [])].filter(c => c.startsWith('space-y')),
+				row: control.parentElement?.className,
+				isRowNext: bubble?.nextElementSibling === control.parentElement,
+				controlBox: [...control.classList].filter(c => /^(size|h|w|p|m|shrink)-/.test(c)),
+			});
+			live.views.set(
+				'42',
+				liveView({
+					steps,
+					answer: { text: 'Prices rose.', answerMessageCID: 'bafy1', reasoningDuration: duration },
+				}),
+			);
+			live.provisional.add('42');
+			const { rerender } = renderChat();
+			const provisional = laidOut(
+				document.querySelector('[data-answer-state="provisional"]'),
+				screen.getByTestId('live-provisional-mark'),
+			);
+
+			live.views = new Map();
+			chatState.value = {
+				activeConversationId: '5',
+				activeConversationMessages: [
+					PROMPT,
+					{
+						...PLACEHOLDER,
+						content: 'Prices rose.',
+						reasoning: steps,
+						reasoningDuration: duration,
+					},
+				],
+			};
+			act(() => rerender(<Chat />));
+
+			const stored = laidOut(
+				document.querySelector('[data-answer-state="stored"]'),
+				// The prompt has a copy button too, before the answer's.
+				screen.getAllByRole('button', { name: 'Copy' }).at(-1) as HTMLElement,
+			);
+			expect(stored.reasoningRow).toBeTruthy();
+			expect(stored.isRowNext).toBe(true);
+			expect(provisional).toEqual(stored);
+		},
+	);
+
+	describe('the reasoning around the answer', () => {
+		const isOpen = () =>
+			screen
+				.getByRole('button', { name: /^(Thinking\.\.\.|Thought for 7 seconds)$/ })
+				.getAttribute('aria-expanded') === 'true';
+		const toggle = () =>
+			fireEvent.click(
+				screen.getByRole('button', { name: /^(Thinking\.\.\.|Thought for 7 seconds)$/ }),
+			);
+		/** The chat with a live step shown and no answer yet, and the two moments that follow. */
+		const watchLive = () => {
+			live.views.set('42', liveView());
+			const { rerender } = renderChat();
+			return {
+				showProvisional: () => {
+					live.provisional.add('42');
+					live.views = new Map([
+						[
+							'42',
+							liveView({
+								answer: { text: 'Prices rose.', answerMessageCID: 'bafy1', reasoningDuration: 7 },
+							}),
+						],
+					]);
+					act(() => rerender(<Chat />));
+				},
+				landStored: () => {
+					live.views = new Map();
+					chatState.value = {
+						activeConversationId: '5',
+						activeConversationMessages: [
+							PROMPT,
+							{
+								...PLACEHOLDER,
+								content: 'Prices rose.',
+								reasoning: [{ title: 'Reading market context', description: 'Checked sentiment.' }],
+								reasoningDuration: 7,
+							},
+						],
+					};
+					act(() => rerender(<Chat />));
+				},
+			};
+		};
+
+		it('opens with the first live step and closes when the provisional answer appears', () => {
+			const { showProvisional, landStored } = watchLive();
+			expect(isOpen()).toBe(true);
+
+			showProvisional();
+			expect(isOpen()).toBe(false);
+
+			landStored();
+			expect(isOpen()).toBe(false);
+		});
+
+		it('closes when the stored answer lands with no provisional one shown', () => {
+			const { landStored } = watchLive();
+
+			landStored();
+
+			expect(isOpen()).toBe(false);
+		});
+
+		it('stays closed once the user closed it', () => {
+			const { showProvisional, landStored } = watchLive();
+			toggle();
+			expect(isOpen()).toBe(false);
+
+			showProvisional();
+			expect(isOpen()).toBe(false);
+			landStored();
+			expect(isOpen()).toBe(false);
+		});
+
+		it('stays open once the user opened it again before the answer', () => {
+			const { showProvisional, landStored } = watchLive();
+			toggle();
+			toggle();
+
+			showProvisional();
+			expect(isOpen()).toBe(true);
+			landStored();
+			expect(isOpen()).toBe(true);
+		});
+
+		it('stays open when the user opened it beside the provisional answer and the stored one lands', () => {
+			const { showProvisional, landStored } = watchLive();
+			showProvisional();
+			toggle();
+			expect(isOpen()).toBe(true);
+
+			landStored();
+
+			expect(isOpen()).toBe(true);
+		});
+
+		it('is closed for an answer that was never watched live', () => {
+			chatState.value = {
+				activeConversationId: '5',
+				activeConversationMessages: [
+					PROMPT,
+					{
+						...PLACEHOLDER,
+						content: 'Prices rose.',
+						reasoning: [{ title: 'Reading market context', description: 'Checked sentiment.' }],
+						reasoningDuration: 7,
+					},
+				],
+			};
+
+			renderChat();
+
+			expect(isOpen()).toBe(false);
+		});
 	});
 
 	it('types a stored answer that had no provisional one, as before', () => {
@@ -259,11 +500,50 @@ describe('the live overlay in the chat', () => {
 		);
 
 		renderChat();
+		// Folded away under an answer; opened here to read the steps.
+		fireEvent.click(screen.getByRole('button', { name: 'Reasoning' }));
 
 		expect(
 			within(screen.getByTestId('live-reasoning')).getByText('Reading market context'),
 		).toBeTruthy();
 		expect(screen.getByText('From the other device.')).toBeTruthy();
+	});
+
+	it("hands another device's live answer over to the stored one in place, as the user had it", () => {
+		const promptTurn = () => screen.getByText('Where is BTC going?').closest('.group.space-y-1');
+		const trigger = () => screen.getByRole('button', { name: 'Thought for 7 seconds' });
+		chatState.value = {
+			activeConversationId: '5',
+			activeConversationMessages: [{ ...PROMPT, status: 'pending', answerMessageId: '42' }],
+		};
+		live.views.set(
+			'42',
+			liveView({ answer: { text: 'Prices rose.', answerMessageCID: 'b', reasoningDuration: 7 } }),
+		);
+		const { rerender } = renderChat();
+		// Its turn is a turn of the list like a stored answer's, not part of the prompt's.
+		expect(promptTurn()?.nextElementSibling?.contains(trigger())).toBe(true);
+		fireEvent.click(trigger());
+		expect(trigger().getAttribute('aria-expanded')).toBe('true');
+		const before = trigger();
+
+		live.views = new Map();
+		chatState.value = {
+			activeConversationId: '5',
+			activeConversationMessages: [
+				PROMPT,
+				{
+					...PLACEHOLDER,
+					content: 'Prices rose.',
+					reasoning: LIVE_STEPS,
+					reasoningDuration: 7,
+				},
+			],
+		};
+		act(() => rerender(<Chat />));
+
+		expect(trigger()).toBe(before);
+		expect(trigger().getAttribute('aria-expanded')).toBe('true');
 	});
 
 	it("hides another device's live answer only for a stored answer, never for a prompt's id", () => {

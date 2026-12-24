@@ -80,7 +80,7 @@ interface LiveSnapshot {
 	retrying: boolean;
 	/** The provisional answer's text when one is shown. */
 	provisional: string | null;
-	/** The provisional mark's visible name ("Not yet confirmed") when shown. */
+	/** The provisional mark's accessible name ("Not yet confirmed") when shown. */
 	mark: string | null;
 	/** Whether an error toast is shown. Toasts close by themselves, so only a record sees one. */
 	errorToast: boolean;
@@ -126,8 +126,9 @@ async function watchLiveView(page: Page): Promise<void> {
 					.querySelector('[data-testid="live-provisional-answer"] .prose')
 					?.textContent?.trim() ?? null;
 			const mark =
-				document.querySelector('[data-testid="live-provisional-mark"]')?.textContent?.trim() ??
-				null;
+				document
+					.querySelector('[data-testid="live-provisional-mark"]')
+					?.getAttribute('aria-label') ?? null;
 			const errorToast = document.querySelector('[data-sonner-toast][data-type="error"]') !== null;
 			const stored = document.querySelectorAll(storedAnswer).length;
 			return { titles, earlier, retrying, provisional, mark, errorToast, stored };
