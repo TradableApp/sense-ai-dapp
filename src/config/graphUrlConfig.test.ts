@@ -22,7 +22,8 @@ const messageOf = (run: () => void): string => {
 };
 
 describe('the subgraph address setting', () => {
-	// `production` stands for any mode the check does not know: held to the hosted builds' rule.
+	// `production` stands for any mode the check does not know: the address must be set and well
+	// formed there too. Only the mode named `mainnet` refuses Studio (below).
 	describe.each(['testnet', 'mainnet', 'production'])('for a %s build', mode => {
 		it('takes a gateway address', () => {
 			expect(check(mode, GATEWAY)).not.toThrow();
@@ -54,8 +55,17 @@ describe('the subgraph address setting', () => {
 			['white space inside it', `https://gateway.thegraph.com/api/ ${KEY}`],
 			['white space around it', ` ${GATEWAY} `],
 			['a bare key', 'ab'.repeat(16)],
+			['its host in upper case', GATEWAY.replace('gateway.thegraph.com', 'Gateway.TheGraph.com')],
+			['the default port', GATEWAY.replace('.com/', '.com:443/')],
+			// Graph Explorer shows the address with the key still to be filled in.
+			['an unfilled key placeholder', GATEWAY.replace(KEY, '[api-key]')],
+			['an empty path segment', GATEWAY.replace(KEY, '')],
 		])('is refused with %s', (_, value) => {
 			expect(check(mode, value)).toThrow(GraphUrlConfigError);
+		});
+
+		it('takes a path that ends in a slash', () => {
+			expect(check(mode, `${GATEWAY}/`)).not.toThrow();
 		});
 	});
 
@@ -74,8 +84,8 @@ describe('the subgraph address setting', () => {
 			expect(message).toContain('https://gateway.thegraph.com/api/…/subgraphs/id/…');
 		});
 
-		it('lets a testnet build through', () => {
-			expect(check('testnet', STUDIO)).not.toThrow();
+		it.each(['testnet', 'production', 'localnet'])('lets a %s build through', mode => {
+			expect(check(mode, STUDIO)).not.toThrow();
 		});
 
 		it('compares the host only: another host, or a path that names Studio, is not Studio', () => {
@@ -100,6 +110,7 @@ describe('the subgraph address setting', () => {
 
 		it.each([
 			['plain http on another host', `http://graph.example${LOCAL_PATH}`],
+			['another scheme on a loopback host', `ws://localhost:8000${LOCAL_PATH}`],
 			['no scheme', `localhost:8000${LOCAL_PATH}`],
 			['no path', 'http://localhost:8000'],
 			['a query string', `http://localhost:8000${LOCAL_PATH}?a=1`],
@@ -121,13 +132,24 @@ describe('the subgraph address setting', () => {
 			['a malformed address', 'testnet', `${GATEWAY}?a=1`],
 			['a Studio address', 'mainnet', STUDIO],
 			['text that is no address', 'mainnet', `${KEY}/${SUBGRAPH}`],
-		])('never prints any part of %s', (_, mode, value) => {
+		])('never prints the path or a key of %s', (_, mode, value) => {
 			const message = messageOf(check(mode, value));
 
 			expect(message).not.toContain(value);
 			expect(message).not.toContain(KEY);
 			expect(message).not.toContain(SUBGRAPH);
 			expect(message).not.toContain('12345');
+		});
+
+		it('never prints the host, user name or password of a malformed address', () => {
+			const message = messageOf(
+				check('mainnet', `https://made-up-user:made-up-pw@graph.example/api/${KEY}`),
+			);
+
+			expect(message).not.toContain('graph.example');
+			expect(message).not.toContain('made-up-user');
+			expect(message).not.toContain('made-up-pw');
+			expect(message).not.toContain(KEY);
 		});
 
 		it('is an error with its own name', () => {
