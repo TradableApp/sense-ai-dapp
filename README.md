@@ -130,7 +130,7 @@ For security, **never** import publicly-known private keys (like the ones from H
     bun run sync-contracts
     ```
 3.  **Set the localnet settings:**
-    In `.env.localnet` (the settings file Vite reads in `localnet` mode), set `VITE_CHAIN_ID=31337`, `VITE_FEE_TOKEN=SENSE`, and `VITE_TOKEN_CONTRACT_ADDRESS`, `VITE_AGENT_CONTRACT_ADDRESS` and `VITE_ESCROW_CONTRACT_ADDRESS` to the addresses from Step 4; `src/config/contracts.ts` reads the addresses from these settings. The other settings the app reads are declared in `src/vite-env.d.ts`. A build or dev server stops with the reason when `VITE_FEE_TOKEN` is not exactly `SENSE` or `ABLE`, or when the chain id or the agent address is malformed.
+    In `.env.localnet` (the settings file Vite reads in `localnet` mode), set `VITE_CHAIN_ID=31337`, `VITE_FEE_TOKEN=SENSE`, and `VITE_TOKEN_CONTRACT_ADDRESS`, `VITE_AGENT_CONTRACT_ADDRESS` and `VITE_ESCROW_CONTRACT_ADDRESS` to the addresses from Step 4; `src/config/contracts.ts` reads the addresses from these settings. The other settings the app reads are declared in `src/vite-env.d.ts`. A build or dev server stops with the reason when `VITE_FEE_TOKEN` is not exactly `SENSE` or `ABLE`, or when the chain id or the agent address is malformed. `VITE_THE_GRAPH_API_URL` is the subgraph's query address: on localnet it may be left unset (no history is synced) or be plain `http` on this machine; a testnet or mainnet build or dev server stops unless it is an `https` URL with a path and no user name, password, query or fragment, and a mainnet one also stops when it is a Subgraph Studio address (`api.studio.thegraph.com`), since production reads The Graph Network's gateway.
 
 4.  **Run Localnet Mode:**
     Start the app pointing to your local hardhat node:
