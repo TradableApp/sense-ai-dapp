@@ -31,9 +31,12 @@ afterEach(() => {
 
 // A mode with no settings file of its own. The files Vite reads in every mode are still read,
 // but a value in the process environment wins over a file, an empty one included, so the
-// three settings stubbed below are the ones the configuration sees on any machine.
+// settings stubbed below are the ones the configuration sees on any machine.
 const MODE = 'build-check-fixture';
 const AGENT = '0x00000000000000000000000000000000000000A1';
+// Made up: no real key or subgraph id.
+const GRAPH_URL = 'https://gateway.thegraph.com/api/hidden-key/subgraphs/id/hidden-id';
+const STUDIO_URL = 'https://api.studio.thegraph.com/query/1/hidden-id/version/latest';
 
 // No cast: a configuration that became an object, or asynchronous, stops type-checking here
 // instead of turning every `not.toThrow` below into a test of nothing.
@@ -48,13 +51,14 @@ describe('build configuration checks', () => {
 		vi.stubEnv('VITE_FEE_TOKEN', 'SENSE');
 		vi.stubEnv('VITE_REASONING_STREAM_URL', '');
 		vi.stubEnv('VITE_REASONING_STREAM_MODE', '');
+		vi.stubEnv('VITE_THE_GRAPH_API_URL', GRAPH_URL);
 	});
 
 	afterEach(() => {
 		vi.unstubAllEnvs();
 	});
 
-	it('lets a build through when the store can be named and the fee token is set', () => {
+	it('lets a build through when every setting it checks is in order', () => {
 		expect(() => build()).not.toThrow();
 	});
 
@@ -149,6 +153,39 @@ describe('build configuration checks', () => {
 		expect(() => build()).toThrow(/VITE_REASONING_STREAM_URL/);
 	});
 
+	it.each(['testnet', 'mainnet'])(
+		'stops a %s build or dev server with no subgraph address, with the reason',
+		mode => {
+			vi.stubEnv('VITE_THE_GRAPH_API_URL', '');
+
+			expect(() => build({ mode })).toThrow(/VITE_THE_GRAPH_API_URL/);
+			expect(() => build({ mode, command: 'serve' })).toThrow(/VITE_THE_GRAPH_API_URL/);
+		},
+	);
+
+	it('stops a build whose subgraph address is malformed, without printing it', () => {
+		vi.stubEnv('VITE_THE_GRAPH_API_URL', `${GRAPH_URL}#a`);
+
+		expect(() => build({ mode: 'testnet' })).toThrow(/VITE_THE_GRAPH_API_URL/);
+		expect(() => build({ mode: 'testnet' })).not.toThrow(/hidden/);
+	});
+
+	it('stops a mainnet build that reads a Subgraph Studio address, and no testnet one', () => {
+		vi.stubEnv('VITE_THE_GRAPH_API_URL', STUDIO_URL);
+
+		expect(() => build({ mode: 'mainnet' })).toThrow(/Subgraph Studio/);
+		expect(() => build({ mode: 'testnet' })).not.toThrow();
+	});
+
+	it('lets a localnet run through with no subgraph address or the local graph-node', () => {
+		vi.stubEnv('VITE_CHAIN_ID', '31337');
+		vi.stubEnv('VITE_THE_GRAPH_API_URL', '');
+		expect(() => build({ mode: 'localnet' })).not.toThrow();
+
+		vi.stubEnv('VITE_THE_GRAPH_API_URL', 'http://localhost:8000/subgraphs/name/sense-ai');
+		expect(() => build({ mode: 'localnet', command: 'serve' })).not.toThrow();
+	});
+
 	it('checks when Vite does not say whether this is a preview', () => {
 		vi.stubEnv('VITE_AGENT_CONTRACT_ADDRESS', '');
 
@@ -158,6 +195,7 @@ describe('build configuration checks', () => {
 	it('does not check a preview, which only serves a bundle that already passed', () => {
 		vi.stubEnv('VITE_AGENT_CONTRACT_ADDRESS', '');
 		vi.stubEnv('VITE_FEE_TOKEN', '');
+		vi.stubEnv('VITE_THE_GRAPH_API_URL', '');
 
 		expect(() => build({ isPreview: true })).not.toThrow();
 	});
@@ -174,6 +212,7 @@ describe('the release a build names', () => {
 		vi.stubEnv('VITE_FEE_TOKEN', 'SENSE');
 		vi.stubEnv('VITE_REASONING_STREAM_URL', '');
 		vi.stubEnv('VITE_REASONING_STREAM_MODE', '');
+		vi.stubEnv('VITE_THE_GRAPH_API_URL', GRAPH_URL);
 		vi.stubEnv('SENTRY_AUTH_TOKEN', '');
 	});
 
